@@ -1,0 +1,433 @@
+[
+  {
+    "updatedAt": "2026-11-13T13:42:00.000Z",
+    "createdAt": "2026-11-02T11:17:05.851Z",
+    "id": "Qbkk522Soe5TgXwH",
+    "name": "03_Botify_Telegram_Broadcast_Engine",
+    "description": "Широковещательная рассылка аудитории FreeCRM с персонализацией и аналитикой",
+    "active": true,
+    "isArchived": false,
+    "nodes": [
+      {
+        "parameters": {},
+        "id": "e3f1a003-trig-exec-0001",
+        "name": "Execute Workflow Trigger",
+        "type": "n8n-nodes-base.executeWorkflowTrigger",
+        "typeVersion": 1,
+        "position": [
+          0,
+          0
+        ],
+        "notesInFlow": true,
+        "alwaysOutputData": true,
+        "notes": "Receives trigger from main bot or external API"
+      },
+      {
+        "parameters": {},
+        "id": "deed025b-eff3-423f-8e35-f84cfe698998",
+        "name": "Manual / Schedule Trigger",
+        "type": "n8n-nodes-base.manualTrigger",
+        "typeVersion": 1,
+        "position": [
+          0,
+          192
+        ],
+        "notesInFlow": true,
+        "notes": "Manual test execution from n8n editor"
+      },
+      {
+        "parameters": {
+          "jsCode": "// Initialize broadcast parameters\nconst input = $input.first()?.json || {};\nconst defaultText = '🔥 Специальное предложение от Botify для {name}!\\n\\nЗапустите автономного Telegram-бота для вашего бизнеса со скидкой 20%.\\n\\n🚀 Бесшовная интеграция с FreeCRM под ключ.\\nНажмите ниже, чтобы закрепить скидку:';\nconst broadcastText = input.broadcastText || defaultText;\nconst adminChatId = String(input.adminChatId || $env.TELEGRAM_ADMIN_CHAT_ID || '');\nconst startTime = Date.now();\n\nreturn [{\n  json: {\n    broadcastText,\n    adminChatId,\n    startTime\n  }\n}];"
+        },
+        "id": "e3f1a003-node-init-0002",
+        "name": "Init Broadcast Parameters",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          272,
+          96
+        ],
+        "notesInFlow": true,
+        "notes": "Initializes broadcast text and report recipient"
+      },
+      {
+        "parameters": {
+          "method": "GET",
+          "url": "={{ ($env.FREECRM_API_URL || 'https://api.freecrm.com/api/1') + '/contacts/?limit=100' }}",
+          "sendHeaders": true,
+          "headerParameters": {
+            "parameters": [
+              {
+                "name": "Authorization",
+                "value": "=Token {{ $env.FREECRM_TOKEN }}"
+              },
+              {
+                "name": "Content-Type",
+                "value": "application/json"
+              }
+            ]
+          },
+          "options": {}
+        },
+        "id": "4c3d2b1a-0001-4000-8000-000000000001",
+        "name": "Fetch Leads from FreeCRM",
+        "type": "n8n-nodes-base.httpRequest",
+        "typeVersion": 4.2,
+        "position": [
+          528,
+          96
+        ],
+        "notesInFlow": true,
+        "retryOnFail": true,
+        "maxTries": 3,
+        "waitBetweenTries": 2000,
+        "notes": "Retrieves CRM leads with valid Telegram Chat ID"
+      },
+      {
+        "parameters": {
+          "jsCode": "function formatToHtml(raw) {\n  if (!raw) return '';\n  let s = String(raw);\n  s = s.replace(/\\*\\*(.*?)\\*\\*/g, '<b>$1</b>');\n  s = s.replace(/(^|[^*])\\*([^*]+)\\*([^*]|$)/g, '$1<b>$2</b>$3');\n  s = s.replace(/(^|[^_])_([^_]+)_([^_]|$)/g, '$1<i>$2</i>$3');\n  s = s.replace(/`([^`]+)`/g, '<code>$1</code>');\n  return s;\n}\n\nconst config = $('Init Broadcast Parameters').first().json;\nconst res = $json.response || $json;\nconst contacts = Array.isArray(res.results) ? res.results : (Array.isArray($json.result) ? $json.result : []);\n\nif (!Array.isArray(contacts) || contacts.length === 0) {\n  return [{\n    json: {\n      hasAudience: false,\n      adminChatId: config.adminChatId,\n      broadcastText: config.broadcastText,\n      totalCount: 0,\n      startTime: config.startTime\n    }\n  }];\n}\n\nconst uniqueMap = new Map();\nfor (const c of contacts) {\n  let rawTg = '';\n  if (Array.isArray(c.tags)) {\n    for (const t of c.tags) {\n      const tName = (t.name || t || '').toString();\n      if (tName.startsWith('tg_')) {\n        rawTg = tName.replace('tg_', '').trim();\n        break;\n      }\n    }\n  }\n  if (!rawTg && c.description) {\n    const match = c.description.match(/(?:Chat ID|ID):\\s*(\\d+)/i);\n    if (match) rawTg = match[1];\n  }\n  if (rawTg && !uniqueMap.has(rawTg)) {\n    uniqueMap.set(rawTg, {\n      ID: c.id,\n      NAME: c.first_name || 'Клиент',\n      chatId: rawTg\n    });\n  }\n}\n\nconst uniqueLeads = Array.from(uniqueMap.values());\nif (uniqueLeads.length === 0) {\n  return [{\n    json: {\n      hasAudience: false,\n      adminChatId: config.adminChatId,\n      broadcastText: config.broadcastText,\n      totalCount: 0,\n      startTime: config.startTime\n    }\n  }];\n}\n\nconst total = uniqueLeads.length;\nreturn uniqueLeads.map((lead, idx) => {\n  const leadName = (lead.NAME || '').trim() || 'Клиент';\n  const textWithName = config.broadcastText.replace(/\\{name\\}/gi, leadName);\n  const personalizedText = formatToHtml(textWithName);\n\n  return {\n    json: {\n      hasAudience: true,\n      leadId: lead.ID,\n      name: leadName,\n      chatId: lead.chatId,\n      text: personalizedText,\n      adminChatId: config.adminChatId,\n      index: idx + 1,\n      totalCount: total,\n      startTime: config.startTime\n    }\n  };\n});"
+        },
+        "id": "06c512c6-1bf3-45b1-807e-829f588ffcc8",
+        "name": "Format Audience & Personalize Messages",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          784,
+          96
+        ],
+        "notesInFlow": true,
+        "notes": "Deduplicates CRM audience and substitutes {name} tag"
+      },
+      {
+        "parameters": {
+          "conditions": {
+            "options": {
+              "caseSensitive": true,
+              "leftValue": "",
+              "typeValidation": "strict",
+              "version": 2
+            },
+            "conditions": [
+              {
+                "id": "cond-has-audience",
+                "leftValue": "={{ $json.hasAudience }}",
+                "rightValue": true,
+                "operator": {
+                  "type": "boolean",
+                  "operation": "equals"
+                }
+              }
+            ],
+            "combinator": "and"
+          },
+          "options": {}
+        },
+        "id": "e3f1a003-node-if-0003",
+        "name": "Check If Audience Available",
+        "type": "n8n-nodes-base.if",
+        "typeVersion": 2.2,
+        "position": [
+          1040,
+          96
+        ],
+        "notesInFlow": true,
+        "notes": "Checks if audience is available for broadcast"
+      },
+      {
+        "parameters": {
+          "chatId": "={{ $json.adminChatId }}",
+          "text": "=⚠️ <b>Botify Broadcast Not Executed</b>\\n\\nNo leads with a valid Telegram Chat ID were found in FreeCRM.",
+          "additionalFields": {
+            "appendAttribution": false,
+            "parse_mode": "HTML"
+          }
+        },
+        "id": "e3f1a003-node-noaud-0004",
+        "name": "Send Empty Audience Notice to Admin",
+        "type": "n8n-nodes-base.telegram",
+        "typeVersion": 1.2,
+        "position": [
+          1312,
+          272
+        ],
+        "notesInFlow": true,
+        "webhookId": "d79f2460-e76a-49c6-a538-609075a0f4d3",
+        "credentials": {
+          "telegramApi": {
+            "id": "c8fHh8dQVymNlyKk",
+            "name": "one_bot_for_business"
+          }
+        },
+        "notes": "Notifies admin if CRM audience is empty",
+        "retryOnFail": true,
+        "maxTries": 3,
+        "waitBetweenTries": 1500
+      },
+      {
+        "parameters": {
+          "chatId": "={{ $json.chatId }}",
+          "text": "={{ $json.text }}",
+          "replyMarkup": "inlineKeyboard",
+          "inlineKeyboard": {
+            "rows": [
+              {
+                "row": {
+                  "buttons": [
+                    {
+                      "text": "💬 Contact Us",
+                      "additionalFields": {
+                        "callback_data": "lead_start"
+                      }
+                    },
+                    {
+                      "text": "🏠 Main Menu",
+                      "additionalFields": {
+                        "callback_data": "main_menu"
+                      }
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          "additionalFields": {
+            "appendAttribution": false,
+            "parse_mode": "HTML"
+          }
+        },
+        "id": "33d71414-957f-4abf-bf46-e2075e9b58eb",
+        "name": "Send Personalized Broadcast",
+        "type": "n8n-nodes-base.telegram",
+        "typeVersion": 1.2,
+        "position": [
+          1312,
+          -80
+        ],
+        "notesInFlow": true,
+        "retryOnFail": true,
+        "webhookId": "a53437ec-536c-4e5f-9e96-291176fe2dd7",
+        "credentials": {
+          "telegramApi": {
+            "id": "c8fHh8dQVymNlyKk",
+            "name": "one_bot_for_business"
+          }
+        },
+        "continueOnFail": true,
+        "notes": "Sends personalized broadcast message to client",
+        "maxTries": 3,
+        "waitBetweenTries": 1500
+      },
+      {
+        "parameters": {
+          "amount": 1
+        },
+        "id": "3a8178e5-c394-4096-8f96-68a098e68c54",
+        "name": "Rate Limiter Wait",
+        "type": "n8n-nodes-base.wait",
+        "typeVersion": 1.1,
+        "position": [
+          1568,
+          -80
+        ],
+        "notesInFlow": true,
+        "webhookId": "008046cf-64fe-40fc-ad0e-16ca7fe70f47",
+        "notes": "Telegram API rate limiting (1 msg/sec)"
+      },
+      {
+        "parameters": {
+          "jsCode": "// Aggregate delivery statistics\nconst items = $input.all();\nif (!items || items.length === 0) {\n  return [];\n}\n\nconst config = $('Init Broadcast Parameters').first()?.json || {};\nconst adminChatId = config.adminChatId || $env.TELEGRAM_ADMIN_CHAT_ID || '';\nconst startTime = config.startTime || Date.now();\nconst totalCount = items.length;\n\nlet successCount = 0;\nlet failedCount = 0;\n\nfor (const item of items) {\n  const isSuccess = (item.json?.ok === true) || \n                    (item.json?.result && item.json.result.message_id) || \n                    (item.json?.message_id);\n  const isError = item.json?.error || item.error || (item.json?.ok === false);\n\n  if (isSuccess && !isError) {\n    successCount++;\n  } else {\n    failedCount++;\n  }\n}\n\nconst durationSec = Math.max(1, Math.round((Date.now() - startTime) / 1000));\n\nconst reportText = `📊 <b>BOTIFY BROADCAST REPORT</b>\\n` +\n  `━━━━━━━━━━━━━━━━━━━━\\n` +\n  `✅ <b>Status:</b> Broadcast successfully completed\\n\\n` +\n  `👥 <b>Total Recipients:</b> <b>${totalCount}</b>\\n` +\n  `📬 <b>Successfully Delivered:</b> <b>${successCount}</b>\\n` +\n  `⚠️ <b>Failed / Bot Blocked:</b> <b>${failedCount}</b>\\n` +\n  `⏱ <b>Execution Time:</b> <b>${durationSec} sec</b>\\n` +\n  `━━━━━━━━━━━━━━━━━━━━`;\n\nreturn [{\n  json: {\n    adminChatId,\n    totalCount,\n    successCount,\n    failedCount,\n    durationSec,\n    reportText\n  }\n}];"
+        },
+        "id": "e3f1a003-node-agg-0005",
+        "name": "Aggregate Delivery Stats & Format Report",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          1824,
+          -80
+        ],
+        "notesInFlow": true,
+        "notes": "Aggregates delivery statistics (sent, failed, duration)"
+      },
+      {
+        "parameters": {
+          "chatId": "={{ $json.adminChatId }}",
+          "text": "={{ $json.reportText }}",
+          "additionalFields": {
+            "appendAttribution": false,
+            "parse_mode": "HTML"
+          }
+        },
+        "id": "e3f1a003-node-rep-0006",
+        "name": "Send Summary Report to Admin",
+        "type": "n8n-nodes-base.telegram",
+        "typeVersion": 1.2,
+        "position": [
+          2080,
+          -80
+        ],
+        "notesInFlow": true,
+        "webhookId": "476e638d-fc7b-469b-9c9b-19f7f473524f",
+        "credentials": {
+          "telegramApi": {
+            "id": "c8fHh8dQVymNlyKk",
+            "name": "one_bot_for_business"
+          }
+        },
+        "notes": "Dispatches executive delivery report to management chat",
+        "retryOnFail": true,
+        "maxTries": 3,
+        "waitBetweenTries": 1500,
+        "continueOnFail": true
+      }
+    ],
+    "connections": {
+      "Execute Workflow Trigger": {
+        "main": [
+          [
+            {
+              "node": "Init Broadcast Parameters",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Manual / Schedule Trigger": {
+        "main": [
+          [
+            {
+              "node": "Init Broadcast Parameters",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Init Broadcast Parameters": {
+        "main": [
+          [
+            {
+              "node": "Fetch Leads from FreeCRM",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Fetch Leads from FreeCRM": {
+        "main": [
+          [
+            {
+              "node": "Format Audience & Personalize Messages",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Format Audience & Personalize Messages": {
+        "main": [
+          [
+            {
+              "node": "Check If Audience Available",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Check If Audience Available": {
+        "main": [
+          [
+            {
+              "node": "Send Personalized Broadcast",
+              "type": "main",
+              "index": 0
+            }
+          ],
+          [
+            {
+              "node": "Send Empty Audience Notice to Admin",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Send Personalized Broadcast": {
+        "main": [
+          [
+            {
+              "node": "Rate Limiter Wait",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Rate Limiter Wait": {
+        "main": [
+          [
+            {
+              "node": "Aggregate Delivery Stats & Format Report",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Aggregate Delivery Stats & Format Report": {
+        "main": [
+          [
+            {
+              "node": "Send Summary Report to Admin",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      }
+    },
+    "settings": {
+      "executionOrder": "v1",
+      "binaryMode": "separate",
+      "errorWorkflow": "b071fyErr0rHand1r"
+    },
+    "staticData": null,
+    "meta": {
+      "templateCredsSetupCompleted": true
+    },
+    "nodeGroups": [],
+    "pinData": {},
+    "versionId": "51aa4c31-eb61-461e-a759-325b786e0272",
+    "activeVersionId": "51aa4c31-eb61-461e-a759-325b786e0272",
+    "versionCounter": 59,
+    "triggerCount": 0,
+    "sourceWorkflowId": null,
+    "tags": [],
+    "shared": [
+      {
+        "updatedAt": "2026-11-02T11:17:05.852Z",
+        "createdAt": "2026-11-02T11:17:05.852Z",
+        "role": "workflow:owner",
+        "workflowId": "Qbkk522Soe5TgXwH",
+        "projectId": "dtnANbGZIxPxgJtf",
+        "project": {
+          "updatedAt": "2026-04-15T17:24:47.570Z",
+          "createdAt": "2026-04-15T17:22:27.485Z",
+          "id": "dtnANbGZIxPxgJtf",
+          "name": "Ingvar Kraemer <kramario@mail.ru>",
+          "type": "personal",
+          "icon": null,
+          "description": null,
+          "customTelemetryTags": [],
+          "creatorId": "a06f090f-cbdd-4002-9651-c5fb80925433"
+        }
+      }
+    ],
+    "versionMetadata": {
+      "name": "03_Botify_Telegram_Broadcast_Engine",
+      "description": ""
+    }
+  }
+]

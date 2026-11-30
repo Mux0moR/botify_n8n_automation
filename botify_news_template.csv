@@ -1,0 +1,4 @@
+id_news,title,message_text,start_date,end_date,is_active
+1,Release: Botify Automation Platform 2.0,"📢 Hello, {name}! Announcing the major release of Botify: next-gen autonomous AI agents and seamless Bitrix24 sync are now live.",2026-11-01,2026-11-14,YES
+2,Ready-to-Deploy Retail AI Templates,"🛍 {name}, explore our newly released library of battle-tested automation templates for 24/7 client intake and order qualification.",2026-11-15,2026-11-30,YES
+3,Botify Enterprise Ecosystem Roadmap,"🚀 {name}, discover our upcoming enterprise automation capabilities and microservice blueprints for high-growth businesses in 2026.",2026-12-01,2026-12-31,TRUE

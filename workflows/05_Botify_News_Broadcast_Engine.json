@@ -1,0 +1,294 @@
+[
+  {
+    "updatedAt": "2026-11-13T16:16:58.425Z",
+    "createdAt": "2026-11-04T13:26:20.000Z",
+    "id": "e7K9m2XqP8w4L1Nv",
+    "name": "05_Botify_News_Broadcast_Engine",
+    "description": "Трансляция новостей и IT-дайджестов из Google Таблиц клиентам FreeCRM",
+    "active": true,
+    "isArchived": false,
+    "nodes": [
+      {
+        "parameters": {},
+        "id": "e2f1a005-trig-exec-0001",
+        "name": "Execute Workflow Trigger",
+        "type": "n8n-nodes-base.executeWorkflowTrigger",
+        "typeVersion": 1,
+        "position": [
+          -16,
+          0
+        ],
+        "notesInFlow": true,
+        "alwaysOutputData": true,
+        "notes": "Triggered by bot menu button or cron schedule"
+      },
+      {
+        "parameters": {
+          "url": "https://docs.google.com/spreadsheets/d/1xtG9S7rEWPj1UIK4_lZTmIWI1SWhWPQY0MbuPNr22-o/export?format=csv",
+          "options": {}
+        },
+        "id": "1ecf994c-3c19-4236-afcb-d3326f861322",
+        "name": "Fetch Google Sheets News CSV",
+        "type": "n8n-nodes-base.httpRequest",
+        "typeVersion": 4.2,
+        "position": [
+          240,
+          0
+        ],
+        "notesInFlow": true,
+        "retryOnFail": true,
+        "maxTries": 3,
+        "waitBetweenTries": 2000,
+        "notes": "Fetches published Google Sheets news CSV table"
+      },
+      {
+        "parameters": {
+          "jsCode": "// Get CSV response body\nconst rawInput = $json.data || $json.body || (typeof $json === 'string' ? $json : Object.values($json)[0]);\n\nif (!rawInput || typeof rawInput !== 'string') {\n  return [];\n}\n\n// Remove carriage return \\r characters from Windows/Google Sheets\nconst cleanText = rawInput.replace(/\\r/g, '').trim();\nconst lines = cleanText.split('\\n');\nif (lines.length < 2) return [];\n\n// Table headers\nconst headers = lines[0].split(',').map(h => h.trim().replace(/^[\"']|[\"']$/g, ''));\nconst rows = [];\n\nfor (let i = 1; i < lines.length; i++) {\n  const line = lines[i].trim();\n  if (!line) continue;\n  \n  let values = [];\n  let insideQuote = false;\n  let currentVal = '';\n  for (let c of line) {\n    if (c === '\"') {\n      insideQuote = !insideQuote;\n    } else if (c === ',' && !insideQuote) {\n      values.push(currentVal.trim().replace(/^[\"']|[\"']$/g, ''));\n      currentVal = '';\n    } else {\n      currentVal += c;\n    }\n  }\n  values.push(currentVal.trim().replace(/^[\"']|[\"']$/g, ''));\n  \n  const r = {};\n  headers.forEach((h, idx) => {\n    r[h] = values[idx] || '';\n  });\n  rows.push(r);\n}\n\nconst now = new Date();\nconst activeNews = [];\n\nfor (const r of rows) {\n  const isActive = (r.is_active || r.active || '').trim().toLowerCase();\n  if (isActive !== 'y' && isActive !== 'true' && isActive !== 'yes' && isActive !== '1') {\n    continue;\n  }\n  \n  const startDateStr = r.start_date || r.publication_date || r.date || '';\n  const endDateStr = r.end_date || r.expiration_date || '2099-12-31';\n  \n  if (!startDateStr) continue;\n\n  const startDate = new Date(startDateStr.trim() + 'T00:00:00');\n  const endDate = new Date(endDateStr.trim() + 'T23:59:59');\n  \n  // Check news validity window by date\n  if (now >= startDate && now <= endDate) {\n    const newsId = (r.id_news || r.news_id || '').toString().trim();\n    if (!newsId) continue;\n    activeNews.push({\n      json: {\n        id_news: newsId,\n        title: r.title || 'Company News',\n        messageText: r.message_text || r.text || r.news_text || '📢 Latest Updates for {name}!',\n        newsUrl: `https://botify.studio/news/${newsId}`,\n        startDate: startDateStr,\n        endDate: endDateStr\n      }\n    });\n  }\n}\n\n// If no active news exists today, return an informational fallback for interactive users\nif (activeNews.length === 0) {\n  let triggerData;\n  try { triggerData = $('Execute Workflow Trigger')?.first()?.json; } catch(e) {}\n  if (triggerData && triggerData.chatId) {\n    activeNews.push({\n      json: {\n        id_news: '0',\n        title: 'Botify News & Updates',\n        messageText: 'There are currently no new articles. Stay tuned for upcoming product updates and tech releases!',\n        newsUrl: 'https://botify.studio',\n        startDate: '',\n        endDate: ''\n      }\n    });\n  }\n}\n\nreturn activeNews;"
+        },
+        "id": "3396af09-1bd3-4f5e-8e10-6627a33f285a",
+        "name": "Parse News CSV & Filter by Date",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          480,
+          0
+        ],
+        "notesInFlow": true,
+        "notes": "Validates news publication window and extracts id_news"
+      },
+      {
+        "parameters": {
+          "method": "GET",
+          "url": "={{ ($env.FREECRM_API_URL || 'https://api.freecrm.com/api/1') + '/contacts/?limit=100' }}",
+          "sendHeaders": true,
+          "headerParameters": {
+            "parameters": [
+              {
+                "name": "Authorization",
+                "value": "=Token {{ $env.FREECRM_TOKEN }}"
+              },
+              {
+                "name": "Content-Type",
+                "value": "application/json"
+              }
+            ]
+          },
+          "options": {}
+        },
+        "id": "130fd5a9-25f3-4645-89a1-7de57e29859a",
+        "name": "Fetch Leads from FreeCRM",
+        "type": "n8n-nodes-base.httpRequest",
+        "typeVersion": 4.2,
+        "position": [
+          720,
+          0
+        ],
+        "notesInFlow": true,
+        "retryOnFail": true,
+        "maxTries": 3,
+        "waitBetweenTries": 2000,
+        "notes": "Retrieves CRM leads with Telegram Chat ID",
+        "continueOnFail": true
+      },
+      {
+        "parameters": {
+          "jsCode": "let newsItem;\ntry {\n  newsItem = $('Parse News CSV & Filter by Date').first()?.json;\n} catch(e) {}\n\nif (!newsItem || !newsItem.id_news) {\n  return [];\n}\n\nlet triggerData;\ntry {\n  triggerData = $('Execute Workflow Trigger')?.first()?.json;\n} catch(e) {}\n\nconst targetChatId = triggerData?.chatId;\nconst newsUrl = newsItem.newsUrl || `https://botify.studio/news/${newsItem.id_news}`;\nconst rawTitle = (newsItem.title || '').trim();\n\nconst cleanTitle = rawTitle.replace(/[*_`]/g, '').trim();\nconst boldTitle = cleanTitle ? `<b>${cleanTitle}</b>\\n\\n` : '';\n\nif (targetChatId) {\n  const clientName = triggerData.userName || 'Клиент';\n  const rawText = newsItem.messageText || '📢 Новости технологий для {name}!';\n  const formattedBody = rawText\n    .replace(/{name}/gi, clientName)\n    .replace(/{client_name}/gi, clientName);\n  const messageText = `${boldTitle}${formattedBody}`;\n\n  return [{\n    json: {\n      leadId: triggerData.userId || '1',\n      clientName: clientName,\n      chatId: targetChatId,\n      id_news: newsItem.id_news,\n      newsTitle: rawTitle,\n      newsUrl: newsUrl,\n      messageText: messageText\n    }\n  }];\n}\n\nconst res = $json.response || $json;\nconst contacts = Array.isArray(res.results) ? res.results : (Array.isArray($json.result) ? $json.result : []);\nif (!Array.isArray(contacts) || contacts.length === 0) {\n  return [];\n}\n\nconst uniqueMap = new Map();\nfor (const c of contacts) {\n  let rawTg = '';\n  if (Array.isArray(c.tags)) {\n    for (const t of c.tags) {\n      const tName = (t.name || t || '').toString();\n      if (tName.startsWith('tg_')) {\n        rawTg = tName.replace('tg_', '').trim();\n        break;\n      }\n    }\n  }\n  if (!rawTg && c.description) {\n    const match = c.description.match(/(?:Chat ID|ID):\\s*(\\d+)/i);\n    if (match) rawTg = match[1];\n  }\n  if (rawTg && !uniqueMap.has(rawTg)) {\n    uniqueMap.set(rawTg, {\n      ID: c.id,\n      NAME: c.first_name || 'Клиент',\n      chatId: rawTg\n    });\n  }\n}\n\nreturn Array.from(uniqueMap.values()).map(item => {\n  const clientName = item.NAME || 'Клиент';\n  const rawText = newsItem.messageText || '📢 Новости для {name}!';\n  const formattedBody = rawText\n    .replace(/{name}/gi, clientName)\n    .replace(/{client_name}/gi, clientName);\n  const messageText = `${boldTitle}${formattedBody}`;\n\n  return {\n    json: {\n      leadId: item.ID,\n      clientName: clientName,\n      chatId: item.chatId,\n      id_news: newsItem.id_news,\n      newsTitle: rawTitle,\n      newsUrl: newsUrl,\n      messageText: messageText\n    }\n  };\n});"
+        },
+        "id": "805f4821-c6b9-41bf-aba5-6a0728edef47",
+        "name": "Personalize News for Each Client",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          960,
+          0
+        ],
+        "notesInFlow": true,
+        "notes": "Substitutes client {name} and generates news article URL"
+      },
+      {
+        "parameters": {
+          "chatId": "={{ $json.chatId }}",
+          "text": "={{ $json.messageText }}",
+          "replyMarkup": "inlineKeyboard",
+          "inlineKeyboard": {
+            "rows": [
+              {
+                "row": {
+                  "buttons": [
+                    {
+                      "text": "🌐 Read More",
+                      "additionalFields": {
+                        "url": "={{ $json.newsUrl }}"
+                      }
+                    }
+                  ]
+                }
+              },
+              {
+                "row": {
+                  "buttons": [
+                    {
+                      "text": "⬅️ Back to Menu",
+                      "additionalFields": {
+                        "callback_data": "main_menu"
+                      }
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          "additionalFields": {
+            "appendAttribution": false,
+            "parse_mode": "HTML"
+          }
+        },
+        "id": "beead05f-dd5e-4c50-86ad-4e93b3ed23d5",
+        "name": "Send News Broadcast",
+        "type": "n8n-nodes-base.telegram",
+        "typeVersion": 1.2,
+        "position": [
+          1200,
+          0
+        ],
+        "notesInFlow": true,
+        "retryOnFail": true,
+        "maxTries": 3,
+        "waitBetweenTries": 2000,
+        "webhookId": "3cf30f2d-a3cc-4a55-a510-b08ab99b9c8b",
+        "credentials": {
+          "telegramApi": {
+            "id": "c8fHh8dQVymNlyKk",
+            "name": "one_bot_for_business"
+          }
+        },
+        "notes": "Dispatches news update with 'Read More' link button"
+      },
+      {
+        "parameters": {
+          "amount": 1
+        },
+        "id": "adf21608-169d-4970-a8e6-a69776f95a24",
+        "name": "Rate Limiter Wait",
+        "type": "n8n-nodes-base.wait",
+        "typeVersion": 1.1,
+        "position": [
+          1440,
+          0
+        ],
+        "notesInFlow": true,
+        "webhookId": "9a12df3c-97a4-423c-ab6d-14385038dbf3",
+        "notes": "Telegram API rate limiting protection (1 msg/sec)"
+      }
+    ],
+    "connections": {
+      "Fetch Google Sheets News CSV": {
+        "main": [
+          [
+            {
+              "node": "Parse News CSV & Filter by Date",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Parse News CSV & Filter by Date": {
+        "main": [
+          [
+            {
+              "node": "Fetch Leads from FreeCRM",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Fetch Leads from FreeCRM": {
+        "main": [
+          [
+            {
+              "node": "Personalize News for Each Client",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Personalize News for Each Client": {
+        "main": [
+          [
+            {
+              "node": "Send News Broadcast",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Send News Broadcast": {
+        "main": [
+          [
+            {
+              "node": "Rate Limiter Wait",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Execute Workflow Trigger": {
+        "main": [
+          [
+            {
+              "node": "Fetch Google Sheets News CSV",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      }
+    },
+    "settings": {
+      "executionOrder": "v1",
+      "binaryMode": "separate",
+      "errorWorkflow": "b071fyErr0rHand1r"
+    },
+    "staticData": null,
+    "meta": {
+      "templateCredsSetupCompleted": true
+    },
+    "nodeGroups": [],
+    "pinData": {},
+    "versionId": "7ee8941c-bbdc-43e9-a3b8-c0fb51ff8a86",
+    "activeVersionId": "7ee8941c-bbdc-43e9-a3b8-c0fb51ff8a86",
+    "versionCounter": 29,
+    "triggerCount": 0,
+    "sourceWorkflowId": null,
+    "tags": [],
+    "shared": [
+      {
+        "updatedAt": "2026-11-04T13:26:20.000Z",
+        "createdAt": "2026-11-04T13:26:20.000Z",
+        "role": "workflow:owner",
+        "workflowId": "e7K9m2XqP8w4L1Nv",
+        "projectId": "dtnANbGZIxPxgJtf",
+        "project": {
+          "updatedAt": "2026-04-15T17:24:47.570Z",
+          "createdAt": "2026-04-15T17:22:27.485Z",
+          "id": "dtnANbGZIxPxgJtf",
+          "name": "Ingvar Kraemer <kramario@mail.ru>",
+          "type": "personal",
+          "icon": null,
+          "description": null,
+          "customTelemetryTags": [],
+          "creatorId": "a06f090f-cbdd-4002-9651-c5fb80925433"
+        }
+      }
+    ],
+    "versionMetadata": {
+      "name": "05_Botify_News_Broadcast_Engine",
+      "description": ""
+    }
+  }
+]

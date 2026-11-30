@@ -1,0 +1,4 @@
+campaign_id,title,message_text,button_text,start_date,end_date,is_active
+CAMP_01,Botify Launch Special,"🔥 Hello, {name}! Botify is offering an exclusive 20% discount on custom Telegram bot development for projects booked this week!",🎁 Claim 20% Discount,2026-11-01,2026-11-25,YES
+CAMP_02,Black Friday Sprint,"⚡️ {name}, Black Friday at Botify! For 3 days only, launch an AI Assistant Pro at an exclusive $890 rate (regular $1,200)!",🚀 Reserve Deal,2026-11-26,2026-12-15,YES
+CAMP_03,Year-End Surge Automation,"🎄 {name}, scale your sales pipeline for the holiday surge with 24/7 autonomous CRM intake and AI qualification!",🎅 Learn More,2026-12-16,2026-12-31,TRUE

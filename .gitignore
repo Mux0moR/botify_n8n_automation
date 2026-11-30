@@ -1,0 +1,36 @@
+# ==============================================================================
+# Git Ignore - Botify n8n Project
+# ==============================================================================
+
+# Environment variables & secrets (NEVER commit secrets!)
+.env
+.env.*
+!.env.example
+
+# Local SQLite databases and dumps
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.db
+
+# Backups archives
+backups/
+*.tar.gz
+*.zip
+*.bak
+
+# Temporary files & logs
+*.log
+*.tmp
+/tmp/
+
+# OS and Editor artifacts
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Node / Python
+node_modules/
+__pycache__/
+*.pyc

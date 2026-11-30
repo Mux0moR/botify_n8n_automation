@@ -1,0 +1,135 @@
+[
+  {
+    "updatedAt": "2026-11-19T15:56:21.688Z",
+    "createdAt": "2026-11-05T08:24:20.349Z",
+    "id": "b071fyErr0rHand1r",
+    "name": "06_Botify_System_Error_Handler",
+    "description": null,
+    "active": true,
+    "isArchived": false,
+    "nodes": [
+      {
+        "parameters": {},
+        "id": "e001-err-0001-4000-8000-000000000001",
+        "name": "Error Trigger",
+        "type": "n8n-nodes-base.errorTrigger",
+        "typeVersion": 1,
+        "position": [
+          0,
+          0
+        ],
+        "notesInFlow": true,
+        "notes": "Catches unhandled errors across all Botify workflows"
+      },
+      {
+        "parameters": {
+          "jsCode": "const errorData = $json;\nconst wfName = errorData.workflow?.name || 'Unknown Workflow';\nconst wfId = errorData.workflow?.id || '';\nconst execId = String(errorData.execution?.id || '—');\nconst lastNode = errorData.execution?.lastNodeExecuted || 'Unknown Node';\nconst rawError = errorData.execution?.error?.message || errorData.execution?.error?.description || 'Unknown Error';\n\n// Base n8n instance URL\nconst baseUrl = $env.WEBHOOK_URL || 'https://flows-stud-scripting-aged.trycloudflare.com';\n\n// Check if test execution from editor (mock)\nconst isMock = (wfId === '1' && execId === '231') || wfName === 'Example Workflow';\n\nlet execUrl = '';\nlet actionLabel = '';\n\nif (!isMock && wfId && execId && execId !== '—') {\n  // Live failed workflow execution\n  execUrl = `${baseUrl}/workflow/${wfId}/executions/${execId}`;\n  actionLabel = 'Open Execution in n8n';\n} else if (!isMock && wfId) {\n  // Execution history for workflow\n  execUrl = `${baseUrl}/workflow/${wfId}/executions`;\n  actionLabel = 'Open Workflow History';\n} else {\n  // Test execution or system logs\n  execUrl = `${baseUrl}/home/executions`;\n  actionLabel = isMock ? 'Open n8n Execution Logs' : 'Open Execution in n8n';\n}\n\nconst now = new Date();\nconst timeStr = now.toISOString().replace('T', ' ').slice(0, 19) + ' UTC';\n\nconst header = isMock \n  ? '🧪 <b>TEST N8N ALERT (FROM WORKFLOW EDITOR)</b> 🧪' \n  : '🚨 <b>CRITICAL EXCEPTION IN N8N WORKFLOW</b> 🚨';\n\nconst alertText = `${header}\\n\\n` +\n  `📁 <b>Workflow:</b> <code>${wfName}</code>\\n` +\n  `🛑 <b>Failed Node:</b> <code>${lastNode}</code>\\n` +\n  `❌ <b>Error:</b> <code>${String(rawError).replace(/<[^>]*>/g, '').replace(/[<&>]/g, '')}</code>\\n` +\n  `🆔 <b>Execution ID:</b> <code>#${execId}</code>\\n` +\n  `🕒 <b>Timestamp:</b> ${timeStr}\\n\\n` +\n  `⚡️ <b>Action:</b> <a href=\"${execUrl}\">${actionLabel}</a>`;\n\nreturn [{\n  json: {\n    ...errorData,\n    alertText,\n    execUrl,\n    isMock\n  }\n}];"
+        },
+        "id": "e001-err-0002-4000-8000-000000000002",
+        "name": "Format Error Alert",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          256,
+          0
+        ],
+        "notesInFlow": true,
+        "notes": "Formats executive error alert for on-call engineer"
+      },
+      {
+        "parameters": {
+          "chatId": "={{ $env.TELEGRAM_ADMIN_CHAT_ID }}",
+          "text": "={{ $json.alertText }}",
+          "additionalFields": {
+            "appendAttribution": false,
+            "disable_web_page_preview": true,
+            "parse_mode": "HTML"
+          }
+        },
+        "id": "e001-err-0003-4000-8000-000000000003",
+        "name": "Send Error Alert to Telegram",
+        "type": "n8n-nodes-base.telegram",
+        "typeVersion": 1.2,
+        "position": [
+          528,
+          0
+        ],
+        "notesInFlow": true,
+        "retryOnFail": true,
+        "continueOnFail": true,
+        "maxTries": 3,
+        "waitBetweenTries": 2000,
+        "webhookId": "73c2a13c-ef0b-4d5a-96a3-98977f2967d6",
+        "credentials": {
+          "telegramApi": {
+            "id": "c8fHh8dQVymNlyKk",
+            "name": "one_bot_for_business"
+          }
+        },
+        "notes": "Sends instant incident notification to DevOps group"
+      }
+    ],
+    "connections": {
+      "Error Trigger": {
+        "main": [
+          [
+            {
+              "node": "Format Error Alert",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Format Error Alert": {
+        "main": [
+          [
+            {
+              "node": "Send Error Alert to Telegram",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      }
+    },
+    "settings": {
+      "executionOrder": "v1",
+      "binaryMode": "separate"
+    },
+    "staticData": null,
+    "meta": null,
+    "nodeGroups": [],
+    "pinData": {},
+    "versionId": "febc6a52-2ac5-4f3c-b04c-243c28df0785",
+    "activeVersionId": "febc6a52-2ac5-4f3c-b04c-243c28df0785",
+    "versionCounter": 12,
+    "triggerCount": 0,
+    "sourceWorkflowId": null,
+    "tags": [],
+    "shared": [
+      {
+        "updatedAt": "2026-11-05T08:24:20.352Z",
+        "createdAt": "2026-11-05T08:24:20.352Z",
+        "role": "workflow:owner",
+        "workflowId": "b071fyErr0rHand1r",
+        "projectId": "dtnANbGZIxPxgJtf",
+        "project": {
+          "updatedAt": "2026-04-15T17:24:47.570Z",
+          "createdAt": "2026-04-15T17:22:27.485Z",
+          "id": "dtnANbGZIxPxgJtf",
+          "name": "Ingvar Kraemer <kramario@mail.ru>",
+          "type": "personal",
+          "icon": null,
+          "description": null,
+          "customTelemetryTags": [],
+          "creatorId": "a06f090f-cbdd-4002-9651-c5fb80925433"
+        }
+      }
+    ],
+    "versionMetadata": {
+      "name": null,
+      "description": null
+    }
+  }
+]

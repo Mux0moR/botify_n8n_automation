@@ -1,0 +1,322 @@
+[
+  {
+    "updatedAt": "2026-11-14T11:35:08.171Z",
+    "createdAt": "2026-11-14T05:17:34.934Z",
+    "id": "b0t1fyW1k1Index0r",
+    "name": "07_Botify_Wiki_Indexer",
+    "description": null,
+    "active": true,
+    "isArchived": false,
+    "nodes": [
+      {
+        "parameters": {},
+        "id": "70010001-0001-4000-8000-000000000001",
+        "name": "When clicking Execute workflow",
+        "type": "n8n-nodes-base.manualTrigger",
+        "typeVersion": 1,
+        "position": [
+          -608,
+          224
+        ]
+      },
+      {
+        "parameters": {
+          "httpMethod": "POST",
+          "path": "botify-wiki-index",
+          "responseMode": "lastNode",
+          "options": {}
+        },
+        "id": "70010001-0007-4000-8000-000000000007",
+        "name": "Webhook Trigger Indexer",
+        "type": "n8n-nodes-base.webhook",
+        "typeVersion": 2,
+        "webhookId": "botify-wiki-index",
+        "position": [
+          -608,
+          384
+        ]
+      },
+      {
+        "parameters": {
+          "operation": "executeQuery",
+          "query": "TRUNCATE TABLE botify_vectors;",
+          "options": {}
+        },
+        "id": "70010001-0000-4000-8000-000000000000",
+        "name": "Truncate Vector Store",
+        "type": "n8n-nodes-base.postgres",
+        "typeVersion": 2.5,
+        "position": [
+          -384,
+          304
+        ],
+        "credentials": {
+          "postgres": {
+            "id": "LpkQh63ni7K5oigD",
+            "name": "Postgres account"
+          }
+        }
+      },
+      {
+        "parameters": {
+          "operation": "executeQuery",
+          "query": "SELECT id, slug, title, category, summary, content_markdown, diagram_url FROM botify_wiki_articles WHERE status = 'published' ORDER BY id;",
+          "options": {}
+        },
+        "id": "70010001-0002-4000-8000-000000000002",
+        "name": "Fetch Published Wiki Articles",
+        "type": "n8n-nodes-base.postgres",
+        "typeVersion": 2.5,
+        "position": [
+          -192,
+          304
+        ],
+        "credentials": {
+          "postgres": {
+            "id": "LpkQh63ni7K5oigD",
+            "name": "Postgres account"
+          }
+        }
+      },
+      {
+        "parameters": {
+          "jsCode": "const items = $input.all();\nconst documents = [];\n\nfor (const item of items) {\n    const article = item.json;\n    const content = article.content_markdown || \"\";\n    \n    // 1. Create an Executive Summary Chunk for the article\n    if (article.summary && article.summary.trim().length > 20) {\n        documents.push({\n            json: {\n                text: `[Botify Wiki: ${article.title}]\\nCategory: ${article.category}\\nSummary: ${article.summary}\\nDiagram: ${article.diagram_url || \"N/A\"}\\n\\nExecutive Overview:\\n${article.summary}`,\n                metadata: {\n                    article_id: article.id,\n                    slug: article.slug,\n                    title: article.title,\n                    category: article.category,\n                    heading: \"Executive Summary\",\n                    chunk_type: \"summary\",\n                    diagram_url: article.diagram_url || \"\"\n                }\n            }\n        });\n    }\n    \n    // 2. Split content by Markdown ## Headings\n    const sections = content.split(/\\n(?=##\\s)/);\n    for (const sec of sections) {\n        const trimmed = sec.trim();\n        if (!trimmed || trimmed.length < 50 || !/[a-zA-Zа-яА-Я0-9]/.test(trimmed)) continue;\n        \n        // Extract heading if present\n        const headingMatch = trimmed.match(/^##\\s+(.+)$/m);\n        const heading = headingMatch ? headingMatch[1].trim() : \"General Details\";\n        \n        documents.push({\n            json: {\n                text: `[Botify Wiki: ${article.title} > ${heading}]\\nCategory: ${article.category}\\nDiagram: ${article.diagram_url || \"N/A\"}\\n\\n${trimmed}`,\n                metadata: {\n                    article_id: article.id,\n                    slug: article.slug,\n                    title: article.title,\n                    category: article.category,\n                    heading: heading,\n                    chunk_type: \"section\",\n                    diagram_url: article.diagram_url || \"\"\n                }\n            }\n        });\n    }\n}\n\nreturn documents;"
+        },
+        "id": "70010001-0003-4000-8000-000000000003",
+        "name": "Chunk and Format for Wiki RAG",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          -16,
+          304
+        ]
+      },
+      {
+        "parameters": {
+          "mode": "insert",
+          "tableName": "botify_vectors",
+          "embeddingBatchSize": 100,
+          "options": {}
+        },
+        "id": "70010001-0004-4000-8000-000000000004",
+        "name": "Insert into PGVector Store",
+        "type": "@n8n/n8n-nodes-langchain.vectorStorePGVector",
+        "typeVersion": 1.1,
+        "position": [
+          176,
+          304
+        ],
+        "credentials": {
+          "postgres": {
+            "id": "LpkQh63ni7K5oigD",
+            "name": "Postgres account"
+          }
+        }
+      },
+      {
+        "parameters": {},
+        "id": "70010001-0005-4000-8000-000000000005",
+        "name": "Embeddings Google Gemini",
+        "type": "@n8n/n8n-nodes-langchain.embeddingsGoogleGemini",
+        "typeVersion": 1,
+        "position": [
+          160,
+          528
+        ],
+        "credentials": {
+          "googlePalmApi": {
+            "id": "6ofF9dxGHcCFZowx",
+            "name": "Google Gemini(PaLM) Api account (neogelionix@gmail.com)"
+          }
+        }
+      },
+      {
+        "parameters": {
+          "jsonMode": "expressionData",
+          "jsonData": "={{ $json.text }}",
+          "options": {
+            "metadata": {
+              "metadataValues": [
+                {
+                  "name": "article_id",
+                  "value": "={{ $json.metadata.article_id }}"
+                },
+                {
+                  "name": "slug",
+                  "value": "={{ $json.metadata.slug }}"
+                },
+                {
+                  "name": "title",
+                  "value": "={{ $json.metadata.title }}"
+                },
+                {
+                  "name": "category",
+                  "value": "={{ $json.metadata.category }}"
+                },
+                {
+                  "name": "heading",
+                  "value": "={{ $json.metadata.heading || \"\" }}"
+                },
+                {
+                  "name": "diagram_url",
+                  "value": "={{ $json.metadata.diagram_url || \"\" }}"
+                }
+              ]
+            }
+          }
+        },
+        "id": "70010001-0006-4000-8000-000000000006",
+        "name": "Default Data Loader",
+        "type": "@n8n/n8n-nodes-langchain.documentDefaultDataLoader",
+        "typeVersion": 1,
+        "position": [
+          304,
+          528
+        ]
+      },
+      {
+        "parameters": {
+          "chunkSize": 2000,
+          "chunkOverlap": 100,
+          "options": {}
+        },
+        "id": "70010001-0008-4000-8000-000000000008",
+        "name": "Recursive Character Text Splitter",
+        "type": "@n8n/n8n-nodes-langchain.textSplitterRecursiveCharacterTextSplitter",
+        "typeVersion": 1,
+        "position": [
+          304,
+          688
+        ]
+      }
+    ],
+    "connections": {
+      "When clicking Execute workflow": {
+        "main": [
+          [
+            {
+              "node": "Truncate Vector Store",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Webhook Trigger Indexer": {
+        "main": [
+          [
+            {
+              "node": "Truncate Vector Store",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Fetch Published Wiki Articles": {
+        "main": [
+          [
+            {
+              "node": "Chunk and Format for Wiki RAG",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Chunk and Format for Wiki RAG": {
+        "main": [
+          [
+            {
+              "node": "Insert into PGVector Store",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Embeddings Google Gemini": {
+        "ai_embedding": [
+          [
+            {
+              "node": "Insert into PGVector Store",
+              "type": "ai_embedding",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Default Data Loader": {
+        "ai_document": [
+          [
+            {
+              "node": "Insert into PGVector Store",
+              "type": "ai_document",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Recursive Character Text Splitter": {
+        "ai_textSplitter": [
+          [
+            {
+              "node": "Default Data Loader",
+              "type": "ai_textSplitter",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Truncate Vector Store": {
+        "main": [
+          [
+            {
+              "node": "Fetch Published Wiki Articles",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      }
+    },
+    "settings": {
+      "executionOrder": "v1",
+      "binaryMode": "separate"
+    },
+    "staticData": null,
+    "meta": null,
+    "nodeGroups": [],
+    "pinData": {},
+    "versionId": "fa04e497-79e2-4393-b74f-f4239e6e2e0d",
+    "activeVersionId": "fa04e497-79e2-4393-b74f-f4239e6e2e0d",
+    "versionCounter": 7,
+    "triggerCount": 1,
+    "sourceWorkflowId": null,
+    "tags": [],
+    "shared": [
+      {
+        "updatedAt": "2026-11-14T05:17:34.936Z",
+        "createdAt": "2026-11-14T05:17:34.936Z",
+        "role": "workflow:owner",
+        "workflowId": "b0t1fyW1k1Index0r",
+        "projectId": "dtnANbGZIxPxgJtf",
+        "project": {
+          "updatedAt": "2026-04-15T17:24:47.570Z",
+          "createdAt": "2026-04-15T17:22:27.485Z",
+          "id": "dtnANbGZIxPxgJtf",
+          "name": "Ingvar Kraemer <kramario@mail.ru>",
+          "type": "personal",
+          "icon": null,
+          "description": null,
+          "customTelemetryTags": [],
+          "creatorId": "a06f090f-cbdd-4002-9651-c5fb80925433"
+        }
+      }
+    ],
+    "versionMetadata": {
+      "name": "07_Botify_Wiki_Indexer",
+      "description": ""
+    }
+  }
+]

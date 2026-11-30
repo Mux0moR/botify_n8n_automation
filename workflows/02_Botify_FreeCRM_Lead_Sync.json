@@ -1,0 +1,1008 @@
+[
+  {
+    "updatedAt": "2026-11-19T18:00:00.000Z",
+    "createdAt": "2026-11-02T11:16:48.101Z",
+    "id": "7zLCTKZX4qkarIJs",
+    "name": "02_Botify_FreeCRM_Lead_Sync",
+    "description": "Интеллектуальная синхронизация с FreeCRM.com (антидублирование, повторные сделки, загрузка вложений, ведение заметок и E.164 телефония)",
+    "active": true,
+    "isArchived": false,
+    "nodes": [
+      {
+        "parameters": {},
+        "id": "e2f1a001-node-trig-lead-001",
+        "name": "Execute Workflow Trigger",
+        "type": "n8n-nodes-base.executeWorkflowTrigger",
+        "typeVersion": 1,
+        "position": [
+          0,
+          0
+        ],
+        "notesInFlow": true,
+        "notes": "Receives lead payload (text, contacts, files) from Main Bot or Voice/AI workflows"
+      },
+      {
+        "parameters": {
+          "method": "POST",
+          "url": "https://api.freecrm.com/api/1/auth/",
+          "sendHeaders": true,
+          "headerParameters": {
+            "parameters": [
+              {
+                "name": "Content-Type",
+                "value": "application/json"
+              }
+            ]
+          },
+          "sendBody": true,
+          "specifyBody": "json",
+          "jsonBody": "={{ JSON.stringify({ email: $env.FREECRM_EMAIL || $env.FREECRM_USERNAME, password: $env.FREECRM_PASSWORD }) }}",
+          "options": {}
+        },
+        "id": "freecrm-node-auth-001",
+        "name": "Authenticate FreeCRM",
+        "type": "n8n-nodes-base.httpRequest",
+        "typeVersion": 4.2,
+        "position": [
+          220,
+          0
+        ],
+        "notesInFlow": true,
+        "retryOnFail": true,
+        "maxTries": 3,
+        "waitBetweenTries": 2000,
+        "notes": "Obtains API token from FreeCRM.com"
+      },
+      {
+        "parameters": {
+          "method": "GET",
+          "url": "https://api.freecrm.com/api/1/contacts/",
+          "sendHeaders": true,
+          "headerParameters": {
+            "parameters": [
+              {
+                "name": "Authorization",
+                "value": "=Token {{ $json.response.token || $env.FREECRM_TOKEN }}"
+              },
+              {
+                "name": "Accept",
+                "value": "application/json"
+              }
+            ]
+          },
+          "sendQuery": true,
+          "queryParameters": {
+            "parameters": [
+              {
+                "name": "limit",
+                "value": "100"
+              }
+            ]
+          },
+          "options": {}
+        },
+        "id": "freecrm-node-search-contacts-001",
+        "name": "Search Existing Contacts in FreeCRM",
+        "type": "n8n-nodes-base.httpRequest",
+        "typeVersion": 4.2,
+        "position": [
+          440,
+          0
+        ],
+        "notesInFlow": true,
+        "retryOnFail": true,
+        "maxTries": 3,
+        "waitBetweenTries": 2000,
+        "notes": "Retrieves recent contacts to match by phone, email or Telegram chat ID"
+      },
+      {
+        "parameters": {
+          "method": "GET",
+          "url": "https://api.freecrm.com/api/1/deals/",
+          "sendHeaders": true,
+          "headerParameters": {
+            "parameters": [
+              {
+                "name": "Authorization",
+                "value": "=Token {{ $('Authenticate FreeCRM').first().json.response.token || $env.FREECRM_TOKEN }}"
+              },
+              {
+                "name": "Accept",
+                "value": "application/json"
+              }
+            ]
+          },
+          "sendQuery": true,
+          "queryParameters": {
+            "parameters": [
+              {
+                "name": "limit",
+                "value": "100"
+              }
+            ]
+          },
+          "options": {}
+        },
+        "id": "freecrm-node-search-deals-001",
+        "name": "Search Existing Deals in FreeCRM",
+        "type": "n8n-nodes-base.httpRequest",
+        "typeVersion": 4.2,
+        "position": [
+          660,
+          0
+        ],
+        "notesInFlow": true,
+        "retryOnFail": true,
+        "maxTries": 3,
+        "waitBetweenTries": 2000,
+        "notes": "Retrieves active deals to match ongoing orders"
+      },
+      {
+        "parameters": {
+          "jsCode": "const input = $('Execute Workflow Trigger').first().json;\nconst token = $('Authenticate FreeCRM').first().json.response?.token || $env.FREECRM_TOKEN;\n\nconst contactRes = $('Search Existing Contacts in FreeCRM').first().json.response || {};\nconst existingContacts = Array.isArray(contactRes.results) ? contactRes.results : [];\n\nconst dealRes = $('Search Existing Deals in FreeCRM').first().json.response || {};\nconst existingDeals = Array.isArray(dealRes.results) ? dealRes.results : [];\n\nconst rawText = (input.text || input.caption || input.projectBrief || '').trim();\n\nfunction extractE164Phone(text) {\n    if (!text) return '';\n    const patterns = [\n        /\\+7[\\s\\-()]*\\d{3}[\\s\\-()]*\\d{3}[\\s\\-()]*\\d{2}[\\s\\-()]*\\d{2}/,\n        /(?:^|[^\\d\\+])8[\\s\\-()]*\\d{3}[\\s\\-()]*\\d{3}[\\s\\-()]*\\d{2}[\\s\\-()]*\\d{2}(?:[^\\d]|$)/,\n        /(?:^|[^\\d\\+])9\\d{2}[\\s\\-()]*\\d{3}[\\s\\-()]*\\d{2}[\\s\\-()]*\\d{2}(?:[^\\d]|$)/,\n        /\\+[1-9][\\d\\s\\-()]{6,20}\\b/\n    ];\n    for (const pattern of patterns) {\n        const match = text.match(pattern);\n        if (!match) continue;\n        const rawMatch = match[0].trim();\n        const digits = rawMatch.replace(/\\D/g, '');\n        if (digits.length === 10 && digits.startsWith('9')) return `+7${digits}`;\n        if (digits.length === 11 && /^[78]/.test(digits)) return `+7${digits.slice(1)}`;\n        if (rawMatch.startsWith('+') && digits.length >= 7 && digits.length <= 15) return `+${digits}`;\n    }\n    return '';\n}\n\nfunction normalizePhone(raw) {\n    if (!raw || raw === 'Not specified') return '';\n    return extractE164Phone(String(raw));\n}\n\nlet phone = input.phone ? normalizePhone(input.phone) : extractE164Phone(rawText);\n\nconst emailMatch = rawText.match(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}/);\nlet email = input.email || (emailMatch ? emailMatch[0].trim().toLowerCase() : '');\nif (email && !email.includes('@')) email = '';\n\nconst clientName = input.clientName || input.userName || 'Клиент';\nconst tgChatId = String(input.chatId || input.userId || '');\nconst tgUsername = (input.username || input.userName || '').replace(/^@/, '');\n\nfunction hasTag(tagsArray, tagToMatch) {\n    if (!Array.isArray(tagsArray)) return false;\n    return tagsArray.some(t => {\n        const val = typeof t === 'string' ? t : (t.name || t.id || '');\n        return val.toLowerCase() === tagToMatch.toLowerCase();\n    });\n}\n\n// 1. Strictly find existing contact for THIS user\nconst existingContact = existingContacts.find(c => {\n    if (tgChatId && hasTag(c.tags, `tg_${tgChatId}`)) return true;\n    if (tgChatId && typeof c.description === 'string' && c.description.includes(tgChatId)) return true;\n    if (phone) {\n        if (typeof c.phone === 'string' && normalizePhone(c.phone) === phone) return true;\n        if (Array.isArray(c.phone) && c.phone.some(p => normalizePhone(p.value || p) === phone)) return true;\n    }\n    if (email) {\n        if (typeof c.email === 'string' && c.email.toLowerCase() === email) return true;\n        if (Array.isArray(c.email) && c.email.some(e => (e.value || e).toLowerCase() === email)) return true;\n        if (Array.isArray(c.channels) && c.channels.some(ch => ch.channel_type === 'Email' && (ch.value || '').toLowerCase() === email)) return true;\n    }\n    return false;\n}) || null;\n\n// 2. Strictly find active deal for THIS user\nconst userDeals = existingDeals.filter(d => {\n    if (tgChatId && hasTag(d.tags, `tg_${tgChatId}`)) return true;\n    if (existingContact && Array.isArray(d.contacts) && d.contacts.some(c => c.id === existingContact.id)) return true;\n    return false;\n});\n\nconst activeDeal = userDeals.find(d => !['Won', 'Lost', 'Closed', 'Archived'].includes(d.stage)) || null;\n\nlet knownPhone = phone;\nlet knownEmail = email;\n\nif (!knownPhone && existingContact) {\n    if (typeof existingContact.phone === 'string' && existingContact.phone) {\n        knownPhone = normalizePhone(existingContact.phone);\n    } else if (Array.isArray(existingContact.phone) && existingContact.phone.length > 0) {\n        knownPhone = normalizePhone(existingContact.phone[0].value);\n    }\n}\n\nif (!knownEmail && existingContact && Array.isArray(existingContact.channels)) {\n    const emChan = existingContact.channels.find(c => c.channel_type === 'Email');\n    if (emChan && emChan.value) knownEmail = emChan.value;\n}\n\nconst hasContacts = !!(knownPhone || knownEmail);\nconst isAttachment = !!(input.isAttachment || input.isDocument || input.isPhoto || input.isAudio);\nconst fileName = input.fileName || 'Вложение';\nconst fileSize = input.fileSize || 0;\nconst sizeKb = Math.round(fileSize / 1024);\nconst caption = input.caption || input.text || input.projectBrief || '';\n\nlet action;\nconst isExplicitLead = input.route === 'LEAD_PHONE_SUBMITTED' || input.route === 'LEAD_START' || !!(phone || email);\n\nif (isExplicitLead) {\n    if (existingContact) {\n        action = 'CREATE_REPEAT';\n    } else {\n        action = 'CREATE_NEW';\n    }\n} else if (activeDeal) {\n    action = 'UPDATE_ACTIVE';\n} else if (existingContact || userDeals.length > 0) {\n    action = 'CREATE_REPEAT';\n} else if (isAttachment) {\n    action = 'CREATE_NEW';\n} else {\n    action = 'NEED_CONTACTS';\n}\n\nconst contactSummary = [knownPhone, knownEmail].filter(Boolean).join(' / ') || 'Не указаны';\n\nlet userResponseText = '';\nlet managerAlertText = '';\n\nconst noteContent = `💬 Заявка из Telegram (@one_bot_for_business_bot)\\n👤 Клиент: ${clientName} (@${tgUsername || 'n/a'})\\n📱 Телефон: ${knownPhone || 'Не указан'}\\n📧 Email: ${knownEmail || 'Не указан'}\\n✈️ Chat ID: ${tgChatId}\\n💼 Бриф: ${caption}\\n💰 Бюджет: ${input.budgetEstimate ? input.budgetEstimate + ' ₽' : 'По запросу'}${isAttachment ? `\\n📎 Файл: ${fileName} (${sizeKb} KB)` : ''}`;\n\nif (action === 'CREATE_NEW') {\n    if (isAttachment && !hasContacts) {\n        userResponseText = `✅ Спасибо, ${clientName}! Ваш файл «${fileName}» успешно принят и зарегистрирован в заявке #{DEAL_ID}.\\n\\n📱 Для оперативной связи со специалистом, пожалуйста, укажите ваш контактный номер телефона или email.`;\n    } else {\n        userResponseText = `✅ Спасибо, ${clientName}! Ваша заявка #{DEAL_ID} успешно зарегистрирована.\\n\\nНаш ведущий специалист свяжется с вами в ближайшее время для обсуждения деталей проекта. 🚀`;\n    }\n    managerAlertText = `💼 <b>Новый лид в FreeCRM: #{DEAL_ID}</b>\\n\\n👤 <b>Клиент:</b> ${clientName} (@${tgUsername || 'n/a'})\\n📱 <b>Телефон:</b> ${knownPhone || 'Не указан'}\\n📧 <b>Email:</b> ${knownEmail || 'Не указан'}\\n💰 <b>Бюджет:</b> ${input.budgetEstimate ? input.budgetEstimate + ' ₽' : 'По запросу'}\\n📝 <b>Задача:</b> ${caption}\\n${isAttachment ? `📎 <b>Файл:</b> ${fileName} (${sizeKb} KB)\\n` : ''}\\n🔗 <a href=\"https://ui.freecrm.com\">Открыть карточку в FreeCRM</a>`;\n} else if (action === 'CREATE_REPEAT') {\n    userResponseText = `🎉 Рады снова вас видеть, ${clientName}! Ваша повторная заявка #{DEAL_ID} зарегистрирована в CRM.\\n\\nМенеджер уже приступает к обработке! 💼`;\n    managerAlertText = `🔄 <b>Повторная заявка в FreeCRM: #{DEAL_ID}</b>\\n\\n👤 <b>Клиент:</b> ${clientName} (@${tgUsername || 'n/a'})\\n📱 <b>Телефон:</b> ${knownPhone || 'Не указан'}\\n📧 <b>Email:</b> ${knownEmail || 'Не указан'}\\n💰 <b>Бюджет:</b> ${input.budgetEstimate ? input.budgetEstimate + ' ₽' : 'По запросу'}\\n📝 <b>Задача:</b> ${caption}\\n${isAttachment ? `📎 <b>Файл:</b> ${fileName} (${sizeKb} KB)\\n` : ''}\\n🔗 <a href=\"https://ui.freecrm.com\">Открыть карточку в FreeCRM</a>`;\n} else if (action === 'UPDATE_ACTIVE') {\n    userResponseText = `ℹ️ Информация и файлы успешно прикреплены к вашей текущей заявке #{DEAL_ID}. Наш менеджер уже уведомлён! ⚙️`;\n    managerAlertText = `📝 <b>Дополнение к заявке в FreeCRM: #{DEAL_ID}</b>\\n\\n👤 <b>Клиент:</b> ${clientName} (@${tgUsername || 'n/a'})\\n📱 <b>Телефон:</b> ${knownPhone || 'Не указан'}\\n📧 <b>Email:</b> ${knownEmail || 'Не указан'}\\n💬 <b>Сообщение:</b> ${caption}\\n${isAttachment ? `📎 <b>Файл:</b> ${fileName} (${sizeKb} KB)\\n` : ''}\\n🔗 <a href=\"https://ui.freecrm.com\">Открыть карточку в FreeCRM</a>`;\n} else {\n    // NEED_CONTACTS\n    userResponseText = `📱 Для оформления заявки и связи со специалистом, пожалуйста, укажите ваш контактный номер телефона или email.`;\n    managerAlertText = `⚠️ <b>Запрос контактов (незавершённая заявка)</b>\\n\\n👤 <b>Пользователь:</b> ${clientName} (@${tgUsername || 'n/a'})\\n✈️ <b>Chat ID:</b> ${tgChatId}\\n💬 <b>Текст:</b> ${caption}`;\n}\n\nconst contactChannels = [];\nif (tgUsername) contactChannels.push({ channel_type: 'Social', value: `@${tgUsername}` });\nif (knownEmail) contactChannels.push({ channel_type: 'Email', value: knownEmail });\n\nconst contactPayload = {\n    first_name: clientName,\n    last_name: '(Telegram)',\n    phone: knownPhone || undefined,\n    tags: [`tg_${tgChatId}`, 'botify_lead'],\n    description: `Telegram Client @${tgUsername || 'n/a'} (ID: ${tgChatId})`,\n    channels: contactChannels\n};\n\nconst dealTitle = (action === 'CREATE_REPEAT' ? 'Повторная заявка TG: ' : 'Лид Telegram: ') + clientName + (knownPhone ? ` (${knownPhone})` : (isAttachment ? ` (Файл: ${fileName})` : ''));\n\nconst dealPayload = {\n    title: dealTitle,\n    stage: 'Prospect',\n    amount: Number(input.budgetEstimate) || 0,\n    description: caption,\n    tags: [`tg_${tgChatId}`, action === 'CREATE_REPEAT' ? 'botify_repeat' : 'botify_lead'],\n    contacts: existingContact ? [{ id: existingContact.id }] : []\n};\n\nreturn [{\n    json: {\n        action,\n        token,\n        hasContacts,\n        isRepeat: action === 'CREATE_REPEAT',\n        existingContactId: existingContact ? existingContact.id : null,\n        targetDealId: activeDeal ? activeDeal.id : null,\n        targetContactId: existingContact ? existingContact.id : null,\n        needContactUpdate: !!((phone && phone !== knownPhone) || (email && email !== knownEmail)),\n        phone: knownPhone,\n        email: knownEmail,\n        clientName,\n        tgChatId,\n        tgUsername,\n        contactPayload,\n        dealPayload,\n        noteText: noteContent,\n        userResponseText,\n        managerAlertText,\n        isAttachment,\n        fileName,\n        fileSize,\n        mimeType: input.mimeType || 'application/octet-stream',\n        fileBase64: input.fileBase64 || ''\n    }\n}];"
+        },
+        "id": "freecrm-node-decision-engine-001",
+        "name": "Deduplication & Contact Decision Engine",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          880,
+          0
+        ],
+        "notesInFlow": true,
+        "notes": "Core deduplication logic: decides between CREATE_NEW, CREATE_REPEAT, UPDATE_ACTIVE or NEED_CONTACTS"
+      },
+      {
+        "parameters": {
+          "rules": {
+            "values": [
+              {
+                "conditions": {
+                  "options": {
+                    "caseSensitive": true,
+                    "leftValue": "",
+                    "typeValidation": "strict",
+                    "version": 2
+                  },
+                  "conditions": [
+                    {
+                      "leftValue": "={{ $json.action }}",
+                      "rightValue": "CREATE_NEW",
+                      "operator": {
+                        "type": "string",
+                        "operation": "equals"
+                      }
+                    }
+                  ],
+                  "combinator": "and"
+                },
+                "renameOutput": true,
+                "outputKey": "CREATE_NEW"
+              },
+              {
+                "conditions": {
+                  "options": {
+                    "caseSensitive": true,
+                    "leftValue": "",
+                    "typeValidation": "strict",
+                    "version": 2
+                  },
+                  "conditions": [
+                    {
+                      "leftValue": "={{ $json.action }}",
+                      "rightValue": "CREATE_REPEAT",
+                      "operator": {
+                        "type": "string",
+                        "operation": "equals"
+                      }
+                    }
+                  ],
+                  "combinator": "and"
+                },
+                "renameOutput": true,
+                "outputKey": "CREATE_REPEAT"
+              },
+              {
+                "conditions": {
+                  "options": {
+                    "caseSensitive": true,
+                    "leftValue": "",
+                    "typeValidation": "strict",
+                    "version": 2
+                  },
+                  "conditions": [
+                    {
+                      "leftValue": "={{ $json.action }}",
+                      "rightValue": "UPDATE_ACTIVE",
+                      "operator": {
+                        "type": "string",
+                        "operation": "equals"
+                      }
+                    }
+                  ],
+                  "combinator": "and"
+                },
+                "renameOutput": true,
+                "outputKey": "UPDATE_ACTIVE"
+              },
+              {
+                "conditions": {
+                  "options": {
+                    "caseSensitive": true,
+                    "leftValue": "",
+                    "typeValidation": "strict",
+                    "version": 2
+                  },
+                  "conditions": [
+                    {
+                      "leftValue": "={{ $json.action }}",
+                      "rightValue": "NEED_CONTACTS",
+                      "operator": {
+                        "type": "string",
+                        "operation": "equals"
+                      }
+                    }
+                  ],
+                  "combinator": "and"
+                },
+                "renameOutput": true,
+                "outputKey": "NEED_CONTACTS"
+              }
+            ]
+          },
+          "options": {}
+        },
+        "id": "freecrm-node-switch-action-001",
+        "name": "Switch by Action",
+        "type": "n8n-nodes-base.switch",
+        "typeVersion": 3.2,
+        "position": [
+          1100,
+          0
+        ],
+        "notesInFlow": true,
+        "notes": "Branches execution based on decision engine result"
+      },
+      {
+        "parameters": {
+          "method": "POST",
+          "url": "https://api.freecrm.com/api/1/contacts/",
+          "sendHeaders": true,
+          "headerParameters": {
+            "parameters": [
+              {
+                "name": "Authorization",
+                "value": "=Token {{ $('Authenticate FreeCRM').first().json.response.token || $env.FREECRM_TOKEN }}"
+              },
+              {
+                "name": "Content-Type",
+                "value": "application/json"
+              }
+            ]
+          },
+          "sendBody": true,
+          "specifyBody": "json",
+          "jsonBody": "={{ JSON.stringify($json.contactPayload) }}",
+          "options": {}
+        },
+        "id": "freecrm-node-create-contact-001",
+        "name": "FreeCRM Create Contact",
+        "type": "n8n-nodes-base.httpRequest",
+        "typeVersion": 4.2,
+        "position": [
+          1360,
+          -160
+        ],
+        "notesInFlow": true,
+        "retryOnFail": true,
+        "maxTries": 3,
+        "waitBetweenTries": 2000,
+        "notes": "Creates a new contact card in FreeCRM"
+      },
+      {
+        "parameters": {
+          "method": "POST",
+          "url": "https://api.freecrm.com/api/1/deals/",
+          "sendHeaders": true,
+          "headerParameters": {
+            "parameters": [
+              {
+                "name": "Authorization",
+                "value": "=Token {{ $('Authenticate FreeCRM').first().json.response.token || $env.FREECRM_TOKEN }}"
+              },
+              {
+                "name": "Content-Type",
+                "value": "application/json"
+              }
+            ]
+          },
+          "sendBody": true,
+          "specifyBody": "json",
+          "jsonBody": "={{ JSON.stringify({ ...$('Deduplication & Contact Decision Engine').first().json.dealPayload, contacts: [{ id: $json.response.result.id }] }) }}",
+          "options": {}
+        },
+        "id": "freecrm-node-create-deal-new-001",
+        "name": "FreeCRM Create Deal (New)",
+        "type": "n8n-nodes-base.httpRequest",
+        "typeVersion": 4.2,
+        "position": [
+          1580,
+          -160
+        ],
+        "notesInFlow": true,
+        "retryOnFail": true,
+        "maxTries": 3,
+        "waitBetweenTries": 2000,
+        "notes": "Creates new deal linked to created contact"
+      },
+      {
+        "parameters": {
+          "method": "POST",
+          "url": "=https://api.freecrm.com/api/1/deals/{{ $json.response.result.id }}/notes/",
+          "sendHeaders": true,
+          "headerParameters": {
+            "parameters": [
+              {
+                "name": "Authorization",
+                "value": "=Token {{ $('Authenticate FreeCRM').first().json.response.token || $env.FREECRM_TOKEN }}"
+              },
+              {
+                "name": "Content-Type",
+                "value": "application/json"
+              }
+            ]
+          },
+          "sendBody": true,
+          "specifyBody": "json",
+          "jsonBody": "={{ JSON.stringify({ content: $('Deduplication & Contact Decision Engine').first().json.noteText, note: $('Deduplication & Contact Decision Engine').first().json.noteText }) }}",
+          "options": {}
+        },
+        "id": "freecrm-node-add-note-new-001",
+        "name": "FreeCRM Add Note (New Deal)",
+        "type": "n8n-nodes-base.httpRequest",
+        "typeVersion": 4.2,
+        "position": [
+          1800,
+          -160
+        ],
+        "notesInFlow": true,
+        "retryOnFail": true,
+        "maxTries": 3,
+        "waitBetweenTries": 2000,
+        "notes": "Adds timeline note to newly created deal"
+      },
+      {
+        "parameters": {
+          "jsCode": "const engine = $('Deduplication & Contact Decision Engine').first().json;\nconst dealId = $('FreeCRM Create Deal (New)').first().json.response.result.id || 'Created';\nconst shortId = dealId.split('-')[0].toUpperCase();\n\nconst userResponseText = engine.userResponseText.replace(/#{DEAL_ID}/g, `#${shortId}`);\nconst managerAlertText = engine.managerAlertText.replace(/#{DEAL_ID}/g, `#${shortId}`);\n\nreturn [{\n  json: {\n    ...engine,\n    leadId: dealId,\n    shortId,\n    userResponseText,\n    managerAlertText\n  }\n}];"
+        },
+        "id": "freecrm-node-fin-new-001",
+        "name": "Finalize New Lead",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          2020,
+          -160
+        ],
+        "notesInFlow": true
+      },
+      {
+        "parameters": {
+          "method": "POST",
+          "url": "https://api.freecrm.com/api/1/deals/",
+          "sendHeaders": true,
+          "headerParameters": {
+            "parameters": [
+              {
+                "name": "Authorization",
+                "value": "=Token {{ $('Authenticate FreeCRM').first().json.response.token || $env.FREECRM_TOKEN }}"
+              },
+              {
+                "name": "Content-Type",
+                "value": "application/json"
+              }
+            ]
+          },
+          "sendBody": true,
+          "specifyBody": "json",
+          "jsonBody": "={{ JSON.stringify($('Deduplication & Contact Decision Engine').first().json.dealPayload) }}",
+          "options": {}
+        },
+        "id": "freecrm-node-create-deal-repeat-001",
+        "name": "FreeCRM Create Deal (Repeat)",
+        "type": "n8n-nodes-base.httpRequest",
+        "typeVersion": 4.2,
+        "position": [
+          1360,
+          -30
+        ],
+        "notesInFlow": true,
+        "retryOnFail": true,
+        "maxTries": 3,
+        "waitBetweenTries": 2000,
+        "notes": "Creates repeat deal linked to existing contact"
+      },
+      {
+        "parameters": {
+          "method": "POST",
+          "url": "=https://api.freecrm.com/api/1/deals/{{ $json.response.result.id }}/notes/",
+          "sendHeaders": true,
+          "headerParameters": {
+            "parameters": [
+              {
+                "name": "Authorization",
+                "value": "=Token {{ $('Authenticate FreeCRM').first().json.response.token || $env.FREECRM_TOKEN }}"
+              },
+              {
+                "name": "Content-Type",
+                "value": "application/json"
+              }
+            ]
+          },
+          "sendBody": true,
+          "specifyBody": "json",
+          "jsonBody": "={{ JSON.stringify({ content: $('Deduplication & Contact Decision Engine').first().json.noteText, note: $('Deduplication & Contact Decision Engine').first().json.noteText }) }}",
+          "options": {}
+        },
+        "id": "freecrm-node-add-note-repeat-001",
+        "name": "FreeCRM Add Note (Repeat Deal)",
+        "type": "n8n-nodes-base.httpRequest",
+        "typeVersion": 4.2,
+        "position": [
+          1580,
+          -30
+        ],
+        "notesInFlow": true,
+        "retryOnFail": true,
+        "maxTries": 3,
+        "waitBetweenTries": 2000,
+        "notes": "Adds timeline note to repeat deal"
+      },
+      {
+        "parameters": {
+          "jsCode": "const engine = $('Deduplication & Contact Decision Engine').first().json;\nconst dealId = $('FreeCRM Create Deal (Repeat)').first().json.response.result.id || 'Created';\nconst shortId = dealId.split('-')[0].toUpperCase();\n\nconst userResponseText = engine.userResponseText.replace(/#{DEAL_ID}/g, `#${shortId}`);\nconst managerAlertText = engine.managerAlertText.replace(/#{DEAL_ID}/g, `#${shortId}`);\n\nreturn [{\n  json: {\n    ...engine,\n    leadId: dealId,\n    shortId,\n    userResponseText,\n    managerAlertText\n  }\n}];"
+        },
+        "id": "freecrm-node-fin-repeat-001",
+        "name": "Finalize Repeat Lead",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          1800,
+          -30
+        ],
+        "notesInFlow": true
+      },
+      {
+        "parameters": {
+          "method": "POST",
+          "url": "=https://api.freecrm.com/api/1/deals/{{ $json.targetDealId }}/notes/",
+          "sendHeaders": true,
+          "headerParameters": {
+            "parameters": [
+              {
+                "name": "Authorization",
+                "value": "=Token {{ $('Authenticate FreeCRM').first().json.response.token || $env.FREECRM_TOKEN }}"
+              },
+              {
+                "name": "Content-Type",
+                "value": "application/json"
+              }
+            ]
+          },
+          "sendBody": true,
+          "specifyBody": "json",
+          "jsonBody": "={{ JSON.stringify({ content: $json.noteText, note: $json.noteText }) }}",
+          "options": {}
+        },
+        "id": "freecrm-node-add-note-active-001",
+        "name": "FreeCRM Add Note (Active Deal)",
+        "type": "n8n-nodes-base.httpRequest",
+        "typeVersion": 4.2,
+        "position": [
+          1360,
+          100
+        ],
+        "notesInFlow": true,
+        "retryOnFail": true,
+        "maxTries": 3,
+        "waitBetweenTries": 2000,
+        "notes": "Adds timeline note to active deal"
+      },
+      {
+        "parameters": {
+          "jsCode": "const engine = $('Deduplication & Contact Decision Engine').first().json;\nconst dealId = engine.targetDealId || 'Active';\nconst shortId = dealId.split('-')[0].toUpperCase();\n\nconst userResponseText = engine.userResponseText.replace(/#{DEAL_ID}/g, `#${shortId}`);\nconst managerAlertText = engine.managerAlertText.replace(/#{DEAL_ID}/g, `#${shortId}`);\n\nreturn [{\n  json: {\n    ...engine,\n    leadId: dealId,\n    shortId,\n    userResponseText,\n    managerAlertText\n  }\n}];"
+        },
+        "id": "freecrm-node-fin-active-001",
+        "name": "Finalize Active Lead",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          1580,
+          100
+        ],
+        "notesInFlow": true
+      },
+      {
+        "parameters": {
+          "jsCode": "const engine = $('Deduplication & Contact Decision Engine').first().json;\nreturn [{\n  json: {\n    ...engine,\n    leadId: null,\n    shortId: null,\n    userResponseText: engine.userResponseText,\n    managerAlertText: engine.managerAlertText\n  }\n}];"
+        },
+        "id": "freecrm-node-fin-nocontact-001",
+        "name": "Finalize No Contact",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          1360,
+          240
+        ],
+        "notesInFlow": true
+      },
+      {
+        "parameters": {
+          "conditions": {
+            "options": {
+              "caseSensitive": true,
+              "leftValue": "",
+              "typeValidation": "strict",
+              "version": 3
+            },
+            "conditions": [
+              {
+                "id": "cond-has-attachment",
+                "leftValue": "={{ !!$json.isAttachment && !!$json.leadId }}",
+                "rightValue": true,
+                "operator": {
+                  "type": "boolean",
+                  "operation": "true",
+                  "singleValue": true
+                }
+              }
+            ],
+            "combinator": "and"
+          },
+          "options": {}
+        },
+        "id": "freecrm-node-check-attachment-001",
+        "name": "Check If Has Attachment",
+        "type": "n8n-nodes-base.if",
+        "typeVersion": 2.3,
+        "position": [
+          2240,
+          0
+        ],
+        "notesInFlow": true,
+        "notes": "Routes to document upload if incoming lead has an attached file"
+      },
+      {
+        "parameters": {
+          "jsCode": "const trigger = $('Execute Workflow Trigger').first();\nconst prev = $input.item.json;\n\nlet binaryData = trigger.binary?.data;\n\nif (!binaryData && prev.fileBase64) {\n    binaryData = {\n        data: prev.fileBase64,\n        mimeType: prev.mimeType || 'application/octet-stream',\n        fileName: prev.fileName || 'attachment.dat'\n    };\n}\n\nif (!binaryData) {\n    throw new Error('No binary file data or base64 available for document upload');\n}\n\nif (!binaryData.fileName && prev.fileName) {\n    binaryData.fileName = prev.fileName;\n}\nif (!binaryData.mimeType && prev.mimeType) {\n    binaryData.mimeType = prev.mimeType;\n}\n\nreturn [{\n    json: {\n        ...prev,\n        uploadDealId: prev.leadId,\n        uploadFileName: prev.fileName || binaryData.fileName || 'document.dat',\n        token: $('Authenticate FreeCRM').first().json.response?.token || $env.FREECRM_TOKEN\n    },\n    binary: {\n        data: binaryData\n    }\n}];"
+        },
+        "id": "freecrm-node-prep-upload-001",
+        "name": "Prepare Document Upload",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          2460,
+          -100
+        ],
+        "notesInFlow": true,
+        "notes": "Prepares binary data and deal association for FreeCRM document upload"
+      },
+      {
+        "parameters": {
+          "method": "POST",
+          "url": "https://api.freecrm.com/api/1/documents/",
+          "sendHeaders": true,
+          "headerParameters": {
+            "parameters": [
+              {
+                "name": "Authorization",
+                "value": "=Token {{ $('Authenticate FreeCRM').first().json.response.token || $env.FREECRM_TOKEN }}"
+              },
+              {
+                "name": "Accept",
+                "value": "application/json"
+              }
+            ]
+          },
+          "sendBody": true,
+          "contentType": "multipart-form-data",
+          "bodyParameters": {
+            "parameters": [
+              {
+                "parameterType": "formBinaryData",
+                "name": "file",
+                "inputDataFieldName": "data"
+              },
+              {
+                "parameterType": "formData",
+                "name": "title",
+                "value": "={{ $json.uploadFileName || $json.fileName || 'Document' }}"
+              },
+              {
+                "parameterType": "formData",
+                "name": "deal",
+                "value": "={{ $json.uploadDealId || $json.leadId }}"
+              }
+            ]
+          },
+          "options": {}
+        },
+        "id": "freecrm-node-upload-doc-001",
+        "name": "FreeCRM Upload Document",
+        "type": "n8n-nodes-base.httpRequest",
+        "typeVersion": 4.2,
+        "position": [
+          2680,
+          -100
+        ],
+        "notesInFlow": true,
+        "retryOnFail": true,
+        "continueOnFail": true,
+        "maxTries": 3,
+        "waitBetweenTries": 2000,
+        "notes": "Uploads attached file to FreeCRM and links it to deal"
+      },
+      {
+        "parameters": {
+          "jsCode": "const uploadRes = $json.response?.result;\nconst prev = $('Prepare Document Upload').first().json;\n\nlet alertText = prev.managerAlertText || '';\nlet docUri = uploadRes?._uri || null;\nlet docId = uploadRes?.id || null;\n\nif (docUri) {\n    alertText += `\\n📎 <a href=\"${docUri}\">Открыть вложение в FreeCRM</a>`;\n} else if ($json.error) {\n    alertText += `\\n⚠️ <i>(Не удалось прикрепить файл в FreeCRM: ${$json.error?.message || 'ошибка загрузки'})</i>`;\n}\n\nreturn [{\n    json: {\n        ...prev,\n        documentId: docId,\n        documentUri: docUri,\n        managerAlertText: alertText\n    }\n}];"
+        },
+        "id": "freecrm-node-format-post-upload-001",
+        "name": "Format Post-Upload Data",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          2900,
+          -100
+        ],
+        "notesInFlow": true,
+        "notes": "Appends uploaded document link to manager alert"
+      },
+      {
+        "parameters": {
+          "chatId": "={{ $env.TELEGRAM_ADMIN_GROUP_ID }}",
+          "text": "={{ $json.managerAlertText }}",
+          "additionalFields": {
+            "appendAttribution": false,
+            "parse_mode": "HTML"
+          }
+        },
+        "id": "bc238ea2-ba1a-4d37-9048-3a4c5ec45ff8",
+        "name": "Notify Managers Chat",
+        "type": "n8n-nodes-base.telegram",
+        "typeVersion": 1.2,
+        "position": [
+          3120,
+          0
+        ],
+        "notesInFlow": true,
+        "retryOnFail": true,
+        "continueOnFail": true,
+        "maxTries": 3,
+        "waitBetweenTries": 2000,
+        "credentials": {
+          "telegramApi": {
+            "id": "c8fHh8dQVymNlyKk",
+            "name": "one_bot_for_business"
+          }
+        },
+        "notes": "Instant push notification to managers / admin console in Telegram"
+      },
+      {
+        "parameters": {
+          "jsCode": "let finalData = null;\ntry { finalData = $('Format Post-Upload Data')?.first()?.json; } catch(e) {}\nif (!finalData) {\n  try { finalData = $('Finalize New Lead')?.first()?.json; } catch(e) {}\n}\nif (!finalData) {\n  try { finalData = $('Finalize Repeat Lead')?.first()?.json; } catch(e) {}\n}\nif (!finalData) {\n  try { finalData = $('Finalize Active Lead')?.first()?.json; } catch(e) {}\n}\nif (!finalData) {\n  try { finalData = $('Finalize No Contact')?.first()?.json; } catch(e) {}\n}\nif (!finalData) {\n  finalData = $('Deduplication & Contact Decision Engine')?.first()?.json || {};\n}\n\nreturn [{\n  json: {\n    action: finalData.action,\n    leadId: finalData.leadId,\n    shortId: finalData.shortId || null,\n    documentId: finalData.documentId || null,\n    documentUri: finalData.documentUri || null,\n    hasContacts: finalData.hasContacts,\n    isRepeat: finalData.isRepeat,\n    phone: finalData.phone,\n    email: finalData.email,\n    userResponseText: finalData.userResponseText,\n    managerAlertText: finalData.managerAlertText\n  }\n}];"
+        },
+        "id": "freecrm-node-return-result-001",
+        "name": "Return Sub-Workflow Result",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          3340,
+          0
+        ],
+        "notesInFlow": true,
+        "notes": "Returns clean result to calling main workflow"
+      }
+    ],
+    "connections": {
+      "Execute Workflow Trigger": {
+        "main": [
+          [
+            {
+              "node": "Authenticate FreeCRM",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Authenticate FreeCRM": {
+        "main": [
+          [
+            {
+              "node": "Search Existing Contacts in FreeCRM",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Search Existing Contacts in FreeCRM": {
+        "main": [
+          [
+            {
+              "node": "Search Existing Deals in FreeCRM",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Search Existing Deals in FreeCRM": {
+        "main": [
+          [
+            {
+              "node": "Deduplication & Contact Decision Engine",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Deduplication & Contact Decision Engine": {
+        "main": [
+          [
+            {
+              "node": "Switch by Action",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Switch by Action": {
+        "main": [
+          [
+            {
+              "node": "FreeCRM Create Contact",
+              "type": "main",
+              "index": 0
+            }
+          ],
+          [
+            {
+              "node": "FreeCRM Create Deal (Repeat)",
+              "type": "main",
+              "index": 0
+            }
+          ],
+          [
+            {
+              "node": "FreeCRM Add Note (Active Deal)",
+              "type": "main",
+              "index": 0
+            }
+          ],
+          [
+            {
+              "node": "Finalize No Contact",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "FreeCRM Create Contact": {
+        "main": [
+          [
+            {
+              "node": "FreeCRM Create Deal (New)",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "FreeCRM Create Deal (New)": {
+        "main": [
+          [
+            {
+              "node": "FreeCRM Add Note (New Deal)",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "FreeCRM Add Note (New Deal)": {
+        "main": [
+          [
+            {
+              "node": "Finalize New Lead",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Finalize New Lead": {
+        "main": [
+          [
+            {
+              "node": "Check If Has Attachment",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "FreeCRM Create Deal (Repeat)": {
+        "main": [
+          [
+            {
+              "node": "FreeCRM Add Note (Repeat Deal)",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "FreeCRM Add Note (Repeat Deal)": {
+        "main": [
+          [
+            {
+              "node": "Finalize Repeat Lead",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Finalize Repeat Lead": {
+        "main": [
+          [
+            {
+              "node": "Check If Has Attachment",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "FreeCRM Add Note (Active Deal)": {
+        "main": [
+          [
+            {
+              "node": "Finalize Active Lead",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Finalize Active Lead": {
+        "main": [
+          [
+            {
+              "node": "Check If Has Attachment",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Finalize No Contact": {
+        "main": [
+          [
+            {
+              "node": "Notify Managers Chat",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Check If Has Attachment": {
+        "main": [
+          [
+            {
+              "node": "Prepare Document Upload",
+              "type": "main",
+              "index": 0
+            }
+          ],
+          [
+            {
+              "node": "Notify Managers Chat",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Prepare Document Upload": {
+        "main": [
+          [
+            {
+              "node": "FreeCRM Upload Document",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "FreeCRM Upload Document": {
+        "main": [
+          [
+            {
+              "node": "Format Post-Upload Data",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Format Post-Upload Data": {
+        "main": [
+          [
+            {
+              "node": "Notify Managers Chat",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Notify Managers Chat": {
+        "main": [
+          [
+            {
+              "node": "Return Sub-Workflow Result",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      }
+    },
+    "settings": {
+      "executionOrder": "v1",
+      "binaryMode": "separate",
+      "errorWorkflow": "b071fyErr0rHand1r"
+    },
+    "staticData": null,
+    "meta": {
+      "templateCredsSetupCompleted": true
+    },
+    "nodeGroups": [],
+    "pinData": {},
+    "versionId": "a066503f-c079-4460-9ffc-32844d2263bd",
+    "activeVersionId": "a066503f-c079-4460-9ffc-32844d2263bd",
+    "versionCounter": 75,
+    "triggerCount": 0,
+    "sourceWorkflowId": null,
+    "tags": [],
+    "shared": [
+      {
+        "updatedAt": "2026-11-02T11:16:48.104Z",
+        "createdAt": "2026-11-02T11:16:48.104Z",
+        "role": "workflow:owner",
+        "workflowId": "7zLCTKZX4qkarIJs",
+        "projectId": "dtnANbGZIxPxgJtf",
+        "project": {
+          "updatedAt": "2026-04-15T17:24:47.570Z",
+          "createdAt": "2026-04-15T17:22:27.485Z",
+          "id": "dtnANbGZIxPxgJtf",
+          "name": "Ingvar Kraemer <kramario@mail.ru>",
+          "type": "personal",
+          "icon": null,
+          "description": null,
+          "customTelemetryTags": [],
+          "creatorId": "a06f090f-cbdd-4002-9651-c5fb80925433"
+        }
+      }
+    ],
+    "versionMetadata": {
+      "name": null,
+      "description": null
+    }
+  }
+]

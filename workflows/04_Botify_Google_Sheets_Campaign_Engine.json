@@ -1,0 +1,293 @@
+[
+  {
+    "updatedAt": "2026-11-13T16:19:58.411Z",
+    "createdAt": "2026-11-04T11:33:24.800Z",
+    "id": "a1WDdq5e4VzqsmEn",
+    "name": "04_Botify_Google_Sheets_Campaign_Engine",
+    "description": "Маркетинговые промо-кампании из Google Таблиц с аудиторией FreeCRM",
+    "active": true,
+    "isArchived": false,
+    "nodes": [
+      {
+        "parameters": {},
+        "id": "e2f1a004-trig-exec-0001",
+        "name": "Execute Workflow Trigger",
+        "type": "n8n-nodes-base.executeWorkflowTrigger",
+        "typeVersion": 1,
+        "position": [
+          -128,
+          0
+        ],
+        "notesInFlow": true,
+        "alwaysOutputData": true,
+        "notes": "Triggered by bot menu button or cron schedule"
+      },
+      {
+        "parameters": {
+          "url": "https://docs.google.com/spreadsheets/d/1e9T7tC9RbuRLuu9S0Tg53WL-tQ_5qt_ZISv-g92s2uw/export?format=csv",
+          "options": {}
+        },
+        "id": "81f56f80-2568-41ab-8970-3f3b393d83af",
+        "name": "Fetch Google Sheets CSV",
+        "type": "n8n-nodes-base.httpRequest",
+        "typeVersion": 4.2,
+        "position": [
+          240,
+          0
+        ],
+        "notesInFlow": true,
+        "retryOnFail": true,
+        "maxTries": 3,
+        "waitBetweenTries": 2000,
+        "notes": "Fetches published Google Sheets CSV promotional table"
+      },
+      {
+        "parameters": {
+          "jsCode": "// Get CSV response body\nconst rawInput = $json.data || $json.body || (typeof $json === 'string' ? $json : Object.values($json)[0]);\n\nif (!rawInput || typeof rawInput !== 'string') {\n  return [];\n}\n\n// Remove carriage return \\r characters from Windows/Google Sheets\nconst cleanText = rawInput.replace(/\\r/g, '').trim();\nconst lines = cleanText.split('\\n');\nif (lines.length < 2) return [];\n\n// Table headers\nconst headers = lines[0].split(',').map(h => h.trim().replace(/^[\"']|[\"']$/g, ''));\nconst rows = [];\n\nfor (let i = 1; i < lines.length; i++) {\n  const line = lines[i].trim();\n  if (!line) continue;\n  \n  let values = [];\n  let insideQuote = false;\n  let currentVal = '';\n  for (let c of line) {\n    if (c === '\"') {\n      insideQuote = !insideQuote;\n    } else if (c === ',' && !insideQuote) {\n      values.push(currentVal.trim().replace(/^[\"']|[\"']$/g, ''));\n      currentVal = '';\n    } else {\n      currentVal += c;\n    }\n  }\n  values.push(currentVal.trim().replace(/^[\"']|[\"']$/g, ''));\n  \n  const r = {};\n  headers.forEach((h, idx) => {\n    r[h] = values[idx] || '';\n  });\n  rows.push(r);\n}\n\nconst now = new Date();\nconst activeCampaigns = [];\n\nfor (const r of rows) {\n  const isActive = (r.is_active || '').trim().toLowerCase();\n  if (isActive !== 'true' && isActive !== 'yes' && isActive !== '1' && isActive !== 'y') {\n    continue;\n  }\n  \n  const startDate = new Date(r.start_date.trim() + 'T00:00:00');\n  const endDate = new Date(r.end_date.trim() + 'T23:59:59');\n  \n  // Verify if current date falls within campaign window\n  if (now >= startDate && now <= endDate) {\n    activeCampaigns.push({\n      json: {\n        campaignId: r.campaign_id,\n        title: r.title,\n        messageText: r.message_text,\n        buttonText: r.button_text || '🎁 Learn More',\n        startDate: r.start_date,\n        endDate: r.end_date\n      }\n    });\n  }\n}\n\n// If no active campaigns exist today, return an informational fallback for interactive users\nif (activeCampaigns.length === 0) {\n  let triggerData;\n  try { triggerData = $('Execute Workflow Trigger')?.first()?.json; } catch(e) {}\n  if (triggerData && triggerData.chatId) {\n    activeCampaigns.push({\n      json: {\n        campaignId: 'NONE',\n        title: 'Botify Special Offers & Promotions',\n        messageText: 'There are currently no active seasonal promotions. However, you can always request a custom project quote from our team!',\n        buttonText: '🏠 Main Menu',\n        startDate: '',\n        endDate: '',\n        noActiveCampaign: true\n      }\n    });\n  }\n}\n\nreturn activeCampaigns;"
+        },
+        "id": "3a735b17-3f5a-4a00-ae62-cfedc901886c",
+        "name": "Parse CSV & Filter by Date",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          480,
+          0
+        ],
+        "notesInFlow": true,
+        "alwaysOutputData": true,
+        "notes": "Filters active campaigns matching today's date window"
+      },
+      {
+        "parameters": {
+          "method": "GET",
+          "url": "={{ ($env.FREECRM_API_URL || 'https://api.freecrm.com/api/1') + '/contacts/?limit=100' }}",
+          "sendHeaders": true,
+          "headerParameters": {
+            "parameters": [
+              {
+                "name": "Authorization",
+                "value": "=Token {{ $env.FREECRM_TOKEN }}"
+              },
+              {
+                "name": "Content-Type",
+                "value": "application/json"
+              }
+            ]
+          },
+          "options": {}
+        },
+        "id": "5784ebf6-0c37-4479-8357-0c8adc47c31a",
+        "name": "Fetch Leads from FreeCRM",
+        "type": "n8n-nodes-base.httpRequest",
+        "typeVersion": 4.2,
+        "position": [
+          720,
+          0
+        ],
+        "notesInFlow": true,
+        "retryOnFail": true,
+        "maxTries": 3,
+        "waitBetweenTries": 2000,
+        "notes": "Retrieves CRM leads with Telegram Chat ID",
+        "continueOnFail": true
+      },
+      {
+        "parameters": {
+          "jsCode": "let campaign;\ntry {\n  campaign = $('Parse CSV & Filter by Date').first()?.json;\n} catch(e) {}\n\nif (!campaign || !campaign.campaignId) {\n  return [];\n}\n\nlet triggerData;\ntry {\n  triggerData = $('Execute Workflow Trigger')?.first()?.json;\n} catch(e) {}\n\nconst targetChatId = triggerData?.chatId;\nconst buttonText = campaign.buttonText || '🎁 Learn More';\n\nconst cleanTitle = (campaign.title || '').replace(/[*_`]/g, '').trim();\nconst boldTitle = cleanTitle ? `<b>${cleanTitle}</b>\\n\\n` : '';\n\nif (targetChatId) {\n  const clientName = triggerData.userName || 'Клиент';\n  const rawText = campaign.messageText || '🔥 Специальное предложение от Botify для {name}!';\n  const formattedBody = rawText\n    .replace(/{name}/gi, clientName)\n    .replace(/{client_name}/gi, clientName);\n  const messageText = `${boldTitle}${formattedBody}`;\n\n  return [{\n    json: {\n      leadId: triggerData.userId || '1',\n      clientName: clientName,\n      chatId: targetChatId,\n      campaignId: campaign.campaignId,\n      campaignTitle: campaign.title,\n      buttonText: buttonText,\n      messageText: messageText,\n      noActiveCampaign: !!campaign.noActiveCampaign\n    }\n  }];\n}\n\nconst res = $json.response || $json;\nconst contacts = Array.isArray(res.results) ? res.results : (Array.isArray($json.result) ? $json.result : []);\nif (!Array.isArray(contacts) || contacts.length === 0) {\n  return [];\n}\n\nconst uniqueMap = new Map();\nfor (const c of contacts) {\n  let rawTg = '';\n  if (Array.isArray(c.tags)) {\n    for (const t of c.tags) {\n      const tName = (t.name || t || '').toString();\n      if (tName.startsWith('tg_')) {\n        rawTg = tName.replace('tg_', '').trim();\n        break;\n      }\n    }\n  }\n  if (!rawTg && c.description) {\n    const match = c.description.match(/(?:Chat ID|ID):\\s*(\\d+)/i);\n    if (match) rawTg = match[1];\n  }\n  if (rawTg && !uniqueMap.has(rawTg)) {\n    uniqueMap.set(rawTg, {\n      ID: c.id,\n      NAME: c.first_name || 'Клиент',\n      chatId: rawTg\n    });\n  }\n}\n\nreturn Array.from(uniqueMap.values()).map(item => {\n  const clientName = item.NAME || 'Клиент';\n  const rawText = campaign.messageText || '🔥 Специальное предложение для {name}!';\n  const formattedBody = rawText\n    .replace(/{name}/gi, clientName)\n    .replace(/{client_name}/gi, clientName);\n  const messageText = `${boldTitle}${formattedBody}`;\n\n  return {\n    json: {\n      leadId: item.ID,\n      clientName: clientName,\n      chatId: item.chatId,\n      campaignId: campaign.campaignId,\n      campaignTitle: campaign.title,\n      buttonText: buttonText,\n      messageText: messageText,\n      noActiveCampaign: false\n    }\n  };\n});"
+        },
+        "id": "e3aa44a6-4616-4433-ab93-c76fdf6bc748",
+        "name": "Personalize for Each Client",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          960,
+          0
+        ],
+        "notesInFlow": true,
+        "notes": "Substitutes client {name} into campaign template"
+      },
+      {
+        "parameters": {
+          "chatId": "={{ $json.chatId }}",
+          "text": "={{ $json.messageText }}",
+          "replyMarkup": "inlineKeyboard",
+          "inlineKeyboard": {
+            "rows": [
+              {
+                "row": {
+                  "buttons": [
+                    {
+                      "text": "={{ $json.buttonText || \"🎁 Claim 20% Discount\" }}",
+                      "additionalFields": {
+                        "callback_data": "promo_apply"
+                      }
+                    }
+                  ]
+                }
+              },
+              {
+                "row": {
+                  "buttons": [
+                    {
+                      "text": "❌ Decline",
+                      "additionalFields": {
+                        "callback_data": "main_menu"
+                      }
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          "additionalFields": {
+            "appendAttribution": false,
+            "parse_mode": "HTML"
+          }
+        },
+        "id": "0cdd5435-b712-494d-b18d-6feac4513159",
+        "name": "Send Campaign Broadcast",
+        "type": "n8n-nodes-base.telegram",
+        "typeVersion": 1.2,
+        "position": [
+          1200,
+          0
+        ],
+        "notesInFlow": true,
+        "webhookId": "c59539e3-eef3-4eb0-b6ee-91bb3d33ae7d",
+        "retryOnFail": true,
+        "maxTries": 3,
+        "waitBetweenTries": 2000,
+        "credentials": {
+          "telegramApi": {
+            "id": "c8fHh8dQVymNlyKk",
+            "name": "one_bot_for_business"
+          }
+        },
+        "notes": "Dispatches promotional campaign with action button"
+      },
+      {
+        "parameters": {
+          "amount": 1
+        },
+        "id": "b9d6ab9d-f46a-44e8-8e45-660fcd8aa68a",
+        "name": "Rate Limiter Wait",
+        "type": "n8n-nodes-base.wait",
+        "typeVersion": 1.1,
+        "position": [
+          1440,
+          0
+        ],
+        "notesInFlow": true,
+        "webhookId": "811ce690-e9a1-4355-91d0-e3f975a3b89d",
+        "notes": "Telegram API rate limiting protection"
+      }
+    ],
+    "connections": {
+      "Fetch Google Sheets CSV": {
+        "main": [
+          [
+            {
+              "node": "Parse CSV & Filter by Date",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Parse CSV & Filter by Date": {
+        "main": [
+          [
+            {
+              "node": "Fetch Leads from FreeCRM",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Fetch Leads from FreeCRM": {
+        "main": [
+          [
+            {
+              "node": "Personalize for Each Client",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Personalize for Each Client": {
+        "main": [
+          [
+            {
+              "node": "Send Campaign Broadcast",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Send Campaign Broadcast": {
+        "main": [
+          [
+            {
+              "node": "Rate Limiter Wait",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Execute Workflow Trigger": {
+        "main": [
+          [
+            {
+              "node": "Fetch Google Sheets CSV",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      }
+    },
+    "settings": {
+      "executionOrder": "v1",
+      "binaryMode": "separate",
+      "errorWorkflow": "b071fyErr0rHand1r"
+    },
+    "staticData": null,
+    "meta": null,
+    "nodeGroups": [],
+    "pinData": {},
+    "versionId": "1e860e4c-3cf6-4567-8894-e75ff6789f8a",
+    "activeVersionId": "1e860e4c-3cf6-4567-8894-e75ff6789f8a",
+    "versionCounter": 16,
+    "triggerCount": 0,
+    "sourceWorkflowId": null,
+    "tags": [],
+    "shared": [
+      {
+        "updatedAt": "2026-11-04T11:33:24.802Z",
+        "createdAt": "2026-11-04T11:33:24.802Z",
+        "role": "workflow:owner",
+        "workflowId": "a1WDdq5e4VzqsmEn",
+        "projectId": "dtnANbGZIxPxgJtf",
+        "project": {
+          "updatedAt": "2026-04-15T17:24:47.570Z",
+          "createdAt": "2026-04-15T17:22:27.485Z",
+          "id": "dtnANbGZIxPxgJtf",
+          "name": "Ingvar Kraemer <kramario@mail.ru>",
+          "type": "personal",
+          "icon": null,
+          "description": null,
+          "customTelemetryTags": [],
+          "creatorId": "a06f090f-cbdd-4002-9651-c5fb80925433"
+        }
+      }
+    ],
+    "versionMetadata": {
+      "name": "04_Botify_Google_Sheets_Campaign_Engine",
+      "description": ""
+    }
+  }
+]
